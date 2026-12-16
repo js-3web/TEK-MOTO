@@ -182,3 +182,82 @@ export function planStops(stationsKm, totalKm, range) {
   return { stops, gaps };
 }
 
+
+// ---------------- TRASA "BARDZO KRĘTA" ----------------
+// Krętość "przyjemna": liczymy tylko łagodne i średnie łuki (2–45° na 50 m).
+// Ostre skręty na skrzyżowaniach (np. 90° w wiosce) NIE podbijają wyniku,
+// bo to nie są zakręty, które daje się "przejechać" — to tylko zmiana ulicy.
+export function bendiness(pts) {
+  const total = length(pts);
+  if (total < 500) return 0;
+  const s = sampleEvery(pts, 50).map(o => o.p);
+  // zmiany kierunku ze znakiem (+ w prawo, − w lewo) między kolejnymi krokami 50 m
+  const ch = [];
+  for (let i = 2; i < s.length; i++) {
+    let d = bearing(s[i - 1], s[i]) - bearing(s[i - 2], s[i - 1]);
+    if (d > 180) d -= 360; if (d < -180) d += 360;
+    ch.push(d);
+  }
+  let sum = 0;
+  for (let i = 0; i < ch.length; i++) {
+    // skręt "skrzyżowaniowy": > 55° na ~150 m (3 kroki) — pomijamy cały
+    const win = (ch[i - 1] || 0) + ch[i] + (ch[i + 1] || 0);
+    if (Math.abs(win) > 55) continue;
+    const d = Math.abs(ch[i]);
+    if (d >= 2) sum += d;
+  }
+  return sum / (total / 1000);
+}
+
+// Jaka część trasy to "jazda tam i z powrotem" tą samą drogą (0–1).
+// Punkty pośrednie postawione obok drogi potrafią wymusić taki ślepy zaułek — odrzucamy to.
+// `ends` m: wspólny wyjazd/powrót przy starcie pętli (np. przez miasto) nie jest błędem.
+export function selfOverlap(pts, ends = 15000) {
+  const s = sampleEvery(pts, 100);
+  if (s.length < 30) return 0;
+  const total = s[s.length - 1].m;
+  // siatka ~100 m: zapamiętujemy, gdzie (który metr trasy) już byliśmy
+  const cell = p => `${Math.round(p[0] * 900)}:${Math.round(p[1] * 600)}`;
+  const seen = new Map();
+  let dup = 0;
+  for (const { p, m } of s) {
+    const c = cell(p), first = seen.get(c);
+    if (first != null && m - first > 1500 && !(first < ends && m > total - ends)) dup++;
+    else if (first == null) seen.set(c, m);
+  }
+  return dup / s.length;
+}
+
+// Prosty generator liczb pseudolosowych z ziarnem — ten sam "seed" daje te same warianty.
+export function rng(seed) {
+  let a = seed >>> 0;
+  return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+
+// Punkt przesunięty w bok od odcinka a→b: w miejscu `frac` długości, o `offM` metrów (+ w lewo, − w prawo).
+export function sidePoint(a, b, frac, offM) {
+  const k = Math.cos(rad((a[0] + b[0]) / 2));
+  const ax = a[1] * 111320 * k, ay = a[0] * 110540, bx = b[1] * 111320 * k, by = b[0] * 110540;
+  const dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy) || 1;
+  const px = ax + dx * frac - dy / L * offM, py = ay + dy * frac + dx / L * offM;
+  return [py / 110540, px / (111320 * k)];
+}
+
+// Wariant trasy z "objazdami": dla każdego odcinka dłuższego niż 12 km dokładamy
+// 1–2 punkty z boku. Zwraca nową listę punktów [lat, lon] do wyznaczenia trasy.
+export function detourVariant(wps, rand, spread = 0.18) {
+  const out = [wps[0]];
+  for (let i = 1; i < wps.length; i++) {
+    const a = wps[i - 1], b = wps[i], L = dist(a, b);
+    if (L > 12000) {
+      const n = L > 60000 ? 2 : 1;
+      for (let j = 1; j <= n; j++) {
+        const frac = j / (n + 1) + (rand() - 0.5) * 0.15;
+        const off = (rand() < 0.5 ? -1 : 1) * L * spread * (0.4 + rand() * 0.8);
+        out.push(sidePoint(a, b, frac, Math.sign(off) * Math.min(Math.abs(off), 25000)));
+      }
+    }
+    out.push(b);
+  }
+  return out;
+}

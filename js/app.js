@@ -12,7 +12,7 @@ import { splitToLinks } from './gmaps.js';
 import * as S from './services.js';
 import { loadSettings, saveSettings, saveRoute, listRoutes, deleteRoute } from './store.js';
 
-const VERSION = '0.1.1';
+const VERSION = '0.2.0';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
 
@@ -146,12 +146,12 @@ $('clearBtn').onclick = () => {
 
 // ---------------- WYZNACZANIE TRASY ----------------
 // Pobieramy kilka wariantów i liczymy dla każdego "krętość" (stopnie skrętu na km).
-async function getCandidates(wps, mode) {
+async function getCandidates(wps, mode, progress) {
   const pts = wps.map(w => [w.lat, w.lon]);
   const tasks = [
     S.osrmRoute(pts, { alternatives: pts.length === 2 }),
   ];
-  if (mode === 'curvy') {
+  if (mode !== 'fast') {
     tasks.push(S.osrmRoute(pts, { exclude: 'motorway' }));
     tasks.push(S.brouterRoute(pts, 'car-eco', 0).then(r => [r]));
     tasks.push(S.brouterRoute(pts, 'car-eco', 1).then(r => [r]));
@@ -160,8 +160,30 @@ async function getCandidates(wps, mode) {
   const res = await Promise.allSettled(tasks);
   const list = res.filter(r => r.status === 'fulfilled').flatMap(r => r.value);
   if (!list.length) throw new Error('Żaden silnik tras nie odpowiedział: ' + (res[0].reason?.message || ''));
+
+  if (mode === 'very') {
+    // "Bardzo kręta": dokładamy punkty z boku trasy (objazdy) i sprawdzamy wiele wariantów.
+    // Każdy wariant to jedno zapytanie do OSRM (limit 1/s), więc trwa to kilkanaście sekund.
+    const n = state.settings.variants, seed = Date.now() % 100000;
+    let exclude = 'motorway', fails = 0;
+    for (let v = 0; v < n; v++) {
+      progress?.(`wariant ${v + 1}/${n}`);
+      const via = G.detourVariant(pts, G.rng(seed + v), 0.12 + 0.06 * (v % 3));
+      try {
+        let r;
+        try { r = (await S.osrmRoute(via, { exclude }))[0]; }
+        catch (e) { if (!exclude) throw e; exclude = null; r = (await S.osrmRoute(via))[0]; } // serwer nie zna "exclude"
+        r.source = `Objazd ${v + 1}`; r.via = via; list.push(r);
+      } catch { fails++; /* pojedynczy nieudany wariant pomijamy */ }
+    }
+    if (fails === n && n) toast('Objazdy nie zadziałały — pokazuję zwykłe warianty.', 4000);
+  }
   // Długość liczymy zawsze z geometrii — każdy serwer liczy ją trochę inaczej.
-  for (const c of list) { c.curv = G.curviness(c.pts); c.distance = G.length(c.pts); }
+  for (const c of list) {
+    c.distance = G.length(c.pts);
+    c.curv = G.bendiness(c.pts);
+    c.overlap = G.selfOverlap(c.pts);
+  }
   // Usuwamy duplikaty (różne serwery potrafią zwrócić tę samą drogę).
   return list.filter((c, i) => !list.slice(0, i).some(o =>
     Math.abs(o.distance - c.distance) < c.distance * 0.005 && Math.abs(o.curv - c.curv) < 1));
@@ -170,11 +192,18 @@ async function getCandidates(wps, mode) {
 $('routeBtn').onclick = () => busy($('routeBtn'), async () => {
   if (state.waypoints.length < 2) throw new Error('Potrzebne są co najmniej 2 punkty.');
   const mode = $('mode').value;
-  const list = await getCandidates(state.waypoints, mode);
+  const btn = $('routeBtn');
+  const list = await getCandidates(state.waypoints, mode, msg => btn.textContent = '⏳ ' + msg);
   const shortest = Math.min(...list.map(c => c.distance));
-  list.forEach(c => c.tooLong = c.distance > shortest * 1.5);
-  if (mode === 'curvy') list.sort((a, b) => (a.tooLong - b.tooLong) || (b.curv - a.curv));
-  else list.sort((a, b) => a.duration - b.duration);
+  const maxRatio = state.settings.maxDetour;
+  list.forEach(c => {
+    c.ratio = c.distance / shortest;
+    c.tooLong = mode !== 'fast' && c.ratio > maxRatio;
+    c.deadEnd = c.overlap > 0.04; // >4% trasy jazdy tam i z powrotem
+    c.bad = c.tooLong || c.deadEnd;
+  });
+  if (mode === 'fast') list.sort((a, b) => a.duration - b.duration);
+  else list.sort((a, b) => (a.bad - b.bad) || (b.curv - a.curv));
   state.candidates = list;
   selectCandidate(0);
 });
@@ -188,7 +217,7 @@ function selectCandidate(i) {
   });
   $('candidates').innerHTML = state.candidates.map((o, k) => `
     <li class="${k === i ? 'sel' : ''}" data-k="${k}"><span class="grow">${esc(o.source)}
-      <div class="sub">${G.km(o.distance)} km · krętość ${o.curv.toFixed(0)}°/km${o.tooLong ? ' · <span class="badge b-warn">za długa</span>' : ''}</div></span>
+      <div class="sub">${G.km(o.distance)} km${o.ratio > 1.02 ? ` (+${Math.round((o.ratio - 1) * 100)}%)` : ''} · zakręty ${o.curv.toFixed(0)}°/km${o.tooLong ? ' · <span class="badge b-warn">za długa</span>' : ''}${o.deadEnd ? ' · <span class="badge b-warn">nawroty</span>' : ''}</div></span>
       <button data-k="${k}">${k === i ? '✓' : 'Wybierz'}</button></li>`).join('');
   $('candidates').onclick = e => { const k = e.target.closest('[data-k]')?.dataset.k; if (k != null) selectCandidate(+k); };
   setRoute({
@@ -212,7 +241,7 @@ function setRoute(route, fit = true) {
   route.pts = route.pts.filter(p => isFinite(p[0]) && isFinite(p[1]));
   route.cum = G.cumulative(route.pts);
   route.lengthM = route.cum[route.cum.length - 1];
-  route.curv = G.curviness(route.pts);
+  route.curv = G.bendiness(route.pts);
   route.asc = G.ascent(route.pts);
   state.route = route; state.weather = []; state.fuel = [];
   layers.weather.clearLayers(); layers.fuel.clearLayers(); $('weatherOut').innerHTML = ''; $('fuelOut').innerHTML = '';
@@ -226,7 +255,7 @@ function renderSummary() {
   $('summary').classList.remove('hidden');
   $('sumName').textContent = r.name;
   const sec = r.lengthM / 1000 / speedFor(r) * 3600;
-  $('sumStats').textContent = `${G.km(r.lengthM)} km · ~${G.hhmm(sec)} · krętość ${r.curv.toFixed(0)}°/km` +
+  $('sumStats').textContent = `${G.km(r.lengthM)} km · ~${G.hhmm(sec)} · zakręty ${r.curv.toFixed(0)}°/km` +
     (r.asc ? ` · ↗ ${Math.round(r.asc)} m` : '') + (r.offroad ? ' · teren' : '');
 }
 function drawRoute() {
@@ -443,7 +472,7 @@ Odpowiedz w punktach: 1) największe ryzyka (pogoda, paliwo, czas, zmrok), 2) ko
 });
 
 // ---------------- USTAWIENIA ----------------
-const SETTING_KEYS = ['speedRoad', 'speedOff', 'tank', 'consumption', 'reserve', 'fuelRadius', 'weatherStepKm', 'gmSegKm', 'gmPerSeg', 'apiKey', 'model'];
+const SETTING_KEYS = ['maxDetour', 'variants', 'speedRoad', 'speedOff', 'tank', 'consumption', 'reserve', 'fuelRadius', 'weatherStepKm', 'gmSegKm', 'gmPerSeg', 'apiKey', 'model'];
 function renderSettings() {
   SETTING_KEYS.forEach(k => $('s-' + k).value = state.settings[k]);
   $('rangeInfo').textContent = `Zasięg do rezerwy: ${rangeKm().toFixed(0)} km.`;

@@ -51,7 +51,8 @@
       <div class="row">
         <select id="mode">
           <option value="fast">Trasa szybka</option>
-          <option value="curvy" selected>Trasa kręta</option>
+          <option value="curvy">Trasa kręta</option>
+          <option value="very" selected>Bardzo kręta (~15 s)</option>
         </select>
         <button id="routeBtn" class="primary">Wyznacz trasę</button>
       </div>
@@ -60,7 +61,7 @@
         <button id="clearBtn" class="ghost">🗑️ Wyczyść</button>
       </div>
       <ul id="candidates" class="list"></ul>
-      <p class="hint">„Kręta” sprawdza kilka wariantów z dwóch silników tras i wybiera ten z największą liczbą zakrętów na km, o ile nie jest dłuższy niż 1,5× najkrótszy. To przybliżenie — na pewną krętość dodaj punkty pośrednie na drogach, które znasz.</p>
+      <p class="hint">„Kręta” porównuje warianty z dwóch silników tras. „Bardzo kręta” dodatkowo sprawdza ~10 objazdów bocznymi drogami i wybiera ten z największą liczbą łuków na km (skręty na skrzyżowaniach się nie liczą), odrzucając nawroty i trasy dłuższe niż limit z Ustawień. Szare linie to pozostałe warianty — stuknij, żeby wybrać inny.</p>
     </div>
 
     <div class="tab" id="tab-gpx">
@@ -126,6 +127,8 @@
 
     <div class="tab" id="tab-settings">
       <div class="grid">
+        <label>Kręta: maks. × najkrótszej<input id="s-maxDetour" type="number" step="0.1" min="1"></label>
+        <label>Bardzo kręta: wariantów<input id="s-variants" type="number" min="3" max="20"></label>
         <label>Prędkość asfalt (km/h)<input id="s-speedRoad" type="number"></label>
         <label>Prędkość teren (km/h)<input id="s-speedOff" type="number"></label>
         <label>Zbiornik (l)<input id="s-tank" type="number" step="0.5"></label>

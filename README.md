@@ -4,11 +4,11 @@ Prywatna aplikacja webowa (PWA) do planowania wyjazdów motocyklem. Działa na i
 
 **Nawigacja w trakcie jazdy odbywa się w innych aplikacjach:** OsmAnd (teren, ślady GPX, CarPlay) albo Google Maps (asfalt, CarPlay). TEK-MOTO służy do przygotowania trasy.
 
-## Co potrafi (wersja 0.1)
+## Co potrafi (wersja 0.2)
 
 | Zakładka | Funkcja |
 |---|---|
-| 🧭 Plan | Punkty z wyszukiwarki, dotknięcia mapy albo GPS; trasa **szybka** lub **kręta** (wybór najbardziej krętego z kilku wariantów OSRM i BRouter) |
+| 🧭 Plan | Punkty z wyszukiwarki, dotknięcia mapy albo GPS; trasa **szybka**, **kręta** (najlepszy z wariantów OSRM i BRouter) lub **bardzo kręta** (dodatkowo ~10 objazdów bocznymi drogami, wybór wg liczby łuków na km) |
 | 📂 GPX | Wczytanie pliku TET, RATS lub własnego, wybór śladów, wycięcie odcinka „od km … do km” |
 | 🌦️ Pogoda | Prognoza na **godzinę przejazdu** w punktach co 25 km: opady, porywy, temperatura i ostrzeżenia |
 | ⛽ Paliwo | Stacje z OpenStreetMap wzdłuż trasy, miejsca tankowania przy zasięgu z ustawień, ostrzeżenie o dziurach |
@@ -43,7 +43,9 @@ tests/                testy matematyki: npm test
 **Przepływ danych przy „Wyznacz trasę”:**
 punkty → `services.js` pyta OSRM i BRouter → kilka wariantów → `geo.js` liczy krętość (suma skrętów w stopniach na km) → wybór wariantu → `app.js` rysuje go na mapie.
 
-**Ćwiczenie na początek:** w `js/geo.js` znajdziesz funkcję `curviness`. Zmień próg `d < 120` na `d < 60` i sprawdź, jak zmieni się krętość tej samej trasy.
+**Jak działa „bardzo kręta”:** `geo.js → detourVariant` stawia punkty z boku prostej między Twoimi punktami (losowo w lewo lub w prawo, 12–24% długości odcinka). OSRM wyznacza trasę przez nie z pominięciem autostrad. `bendiness` liczy sumę łagodnych łuków na km, pomijając skręty na skrzyżowaniach, a `selfOverlap` odrzuca warianty z jazdą tam i z powrotem.
+
+**Ćwiczenie na początek:** w `js/geo.js`, w funkcji `bendiness`, zmień próg `Math.abs(win) > 55` na `> 90` i sprawdź, jak zmieni się wynik tej samej trasy (zaczną się liczyć ostre skręty).
 
 ## Uruchomienie na komputerze
 

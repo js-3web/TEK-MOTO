@@ -73,3 +73,27 @@ test('prostokąty wzdłuż trasy obejmują całą linię z zapasem', async () =>
   for (const p of line) assert.ok(boxes.some(([s, w, n, e]) => p[0] >= s && p[0] <= n && p[1] >= w && p[1] <= e));
   assert.ok(boxes[0][0] < 51 - 0.01, 'zapas na promień');
 });
+
+test('bardzo kręta: łuki liczą się, skrzyżowania 90° nie', () => {
+  const zig = Array.from({ length: 400 }, (_, i) => [51 + i * 0.0005, 22 + Math.sin(i / 6) * 0.002]);
+  const grid = [[51, 22], [51.01, 22], [51.01, 22.01], [51.02, 22.01], [51.02, 22.02], [51.03, 22.02]]; // schodki 90°
+  assert.ok(G.bendiness(zig) > 20, `łuki ${G.bendiness(zig)}`);
+  assert.ok(G.bendiness(grid) < 10, `schodki ${G.bendiness(grid)}`);
+});
+
+test('wykrywanie jazdy tam i z powrotem', () => {
+  const there = Array.from({ length: 100 }, (_, i) => [51 + i * 0.001, 22]);
+  const back = [...there, ...there.slice().reverse()];
+  assert.ok(G.selfOverlap(there) < 0.01);
+  assert.ok(G.selfOverlap(back, 0) > 0.3, `${G.selfOverlap(back, 0)}`);
+  assert.ok(G.selfOverlap(back) < 0.01, "krótki wyjazd i powrót przy starcie pętli jest OK");
+});
+
+test('punkty objazdu leżą z boku odcinka', () => {
+  const a = [51, 22], b = [51, 23]; // ~70 km na wschód
+  const v = G.detourVariant([a, b], G.rng(1));
+  assert.equal(v.length, 4); // start, 2 objazdy, meta
+  for (const p of v.slice(1, -1)) assert.ok(Math.abs(p[0] - 51) > 0.02, 'przesunięty na N/S');
+  const left = G.sidePoint(a, b, 0.5, 10000);
+  assert.ok(left[0] > 51.08 && left[0] < 51.1, `lewo = północ ${left}`);
+});
