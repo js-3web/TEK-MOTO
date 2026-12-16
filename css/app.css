@@ -1,0 +1,107 @@
+/* app.css — wygląd. Ciemny motyw, duże przyciski pod rękawice/kciuk. */
+:root {
+  --bg: #14161a; --panel: #1d2026; --line: #2e333b; --text: #e9ecf1; --muted: #9aa3af;
+  --accent: #ff8a1f; --ok: #3ccf7a; --warn: #ffcc33; --bad: #ff5a5a;
+  --safe-b: env(safe-area-inset-bottom, 0px); --safe-t: env(safe-area-inset-top, 0px);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+  font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overscroll-behavior: none; }
+#map { position: fixed; inset: 0; }
+.hidden { display: none !important; }
+
+#summary { position: fixed; top: calc(8px + var(--safe-t)); left: 8px; right: 8px; z-index: 1000;
+  background: rgba(29, 32, 38, .94); border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; }
+#sumName { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#sumStats { color: var(--muted); font-size: 14px; }
+
+#sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 1000; background: var(--panel);
+  border-top: 1px solid var(--line); border-radius: 16px 16px 0 0; display: flex; flex-direction: column;
+  padding-bottom: var(--safe-b); transition: height .2s ease; }
+#sheet.min { height: calc(96px + var(--safe-b)); }
+#sheet.half { height: 48vh; }
+#sheet.full { height: 88vh; }
+#grip { background: none; border: 0; padding: 8px 0 2px; width: 100%; }
+#grip span { display: block; margin: auto; width: 44px; height: 5px; border-radius: 3px; background: var(--line); }
+
+#tabs { display: flex; gap: 4px; overflow-x: auto; padding: 4px 8px 8px; scrollbar-width: none; flex-shrink: 0; }
+#tabs::-webkit-scrollbar { display: none; }
+#tabs button { flex: 0 0 auto; background: transparent; color: var(--muted); border: 1px solid var(--line);
+  border-radius: 20px; padding: 7px 12px; font-size: 15px; }
+#tabs button.active { color: #111; background: var(--accent); border-color: var(--accent); }
+
+.tab { display: none; overflow-y: auto; padding: 4px 12px 16px; flex: 1; -webkit-overflow-scrolling: touch; }
+.tab.active { display: block; }
+h4 { margin: 14px 0 6px; font-size: 15px; color: var(--muted); font-weight: 600; }
+
+.row { display: flex; gap: 8px; align-items: center; margin: 8px 0; flex-wrap: wrap; }
+.row.small button { font-size: 14px; padding: 8px 10px; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+label { font-size: 14px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+.row label { flex-direction: row; align-items: center; gap: 6px; }
+.toggle { flex-direction: row !important; align-items: center; gap: 8px; color: var(--text); }
+
+input, select, textarea, button { font: inherit; color: var(--text); background: #262a31;
+  border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-height: 44px; }
+input[type=checkbox] { min-height: auto; width: 22px; height: 22px; accent-color: var(--accent); }
+input[type=number] { width: 90px; }
+.grid input { width: 100%; }
+#search { flex: 1; min-width: 0; }
+textarea { width: 100%; resize: vertical; }
+button { cursor: pointer; }
+button:active { transform: scale(.98); }
+button.primary { background: var(--accent); color: #111; border-color: var(--accent); font-weight: 600; }
+button.ghost { background: transparent; }
+button.wide { width: 100%; margin: 8px 0; }
+button:disabled { opacity: .5; }
+
+.file { display: block; text-align: center; padding: 14px; border: 2px dashed var(--line); border-radius: 12px;
+  color: var(--text); margin: 8px 0; font-size: 16px; }
+.file input { display: none; }
+
+.list { list-style: none; padding: 0; margin: 6px 0; }
+.list li { padding: 10px; border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; }
+.list li .grow { flex: 1; min-width: 0; }
+.list li .sub { color: var(--muted); font-size: 13px; }
+.list li button { padding: 6px 10px; min-height: 36px; font-size: 14px; }
+.list li.sel { background: rgba(255, 138, 31, .12); border-left: 3px solid var(--accent); }
+ol.wp { counter-reset: wp; }
+ol.wp li::before { counter-increment: wp; content: counter(wp); background: var(--accent); color: #111;
+  font-weight: 700; border-radius: 50%; width: 26px; height: 26px; display: grid; place-items: center; flex-shrink: 0; }
+
+.hint { color: var(--muted); font-size: 13px; }
+.badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; }
+.b-ok { background: rgba(60, 207, 122, .2); color: var(--ok); }
+.b-warn { background: rgba(255, 204, 51, .2); color: var(--warn); }
+.b-bad { background: rgba(255, 90, 90, .2); color: var(--bad); }
+.alert { border-radius: 10px; padding: 10px; margin: 8px 0; font-size: 14px; }
+.alert.bad { background: rgba(255, 90, 90, .15); border: 1px solid var(--bad); }
+.alert.ok { background: rgba(60, 207, 122, .12); border: 1px solid var(--ok); }
+.alert.warn { background: rgba(255, 204, 51, .12); border: 1px solid var(--warn); }
+
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+td, th { padding: 6px 4px; border-bottom: 1px solid var(--line); text-align: left; }
+th { color: var(--muted); font-weight: 600; }
+a { color: var(--accent); }
+.ai { white-space: pre-wrap; font-size: 15px; margin-top: 8px; }
+
+#toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(52vh + 10px); z-index: 2000;
+  background: #000d; color: #fff; padding: 10px 16px; border-radius: 20px; font-size: 14px; opacity: 0;
+  pointer-events: none; transition: opacity .25s; max-width: 90vw; text-align: center; }
+#toast.show { opacity: 1; }
+
+.wx-icon { font-size: 22px; line-height: 1; }
+.leaflet-container { background: #1b1e22; }
+.km-label { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+  padding: 2px 6px; font-size: 12px; white-space: nowrap; }
+.pin { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-weight: 700;
+  color: #111; background: var(--accent); border: 2px solid #111; font-size: 14px; }
+.fuel-pin { font-size: 18px; }
+.wx-pin { font-size: 20px; filter: drop-shadow(0 0 2px #000); }
+
+/* przyciski mapy poniżej paska z podsumowaniem */
+.leaflet-top.leaflet-right { top: calc(84px + var(--safe-t)); }
+.leaflet-control-attribution { font-size: 10px; }
+.leaflet-bottom { bottom: calc(48vh + 4px); transition: bottom .2s; }
+body:has(#sheet.min) .leaflet-bottom { bottom: calc(100px + var(--safe-b)); }
+body:has(#sheet.full) .leaflet-bottom { bottom: 88vh; }

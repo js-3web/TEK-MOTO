@@ -1,0 +1,167 @@
+// geo.js — czysta matematyka na współrzędnych (bez sieci, bez mapy).
+// Punkt trasy to tablica [lat, lon] albo [lat, lon, ele].
+// Wszystko tu jest "czystymi funkcjami": to samo wejście = to samo wyjście,
+// dlatego łatwo to przetestować (patrz tests/).
+
+const R = 6371000; // promień Ziemi w metrach
+const rad = d => d * Math.PI / 180;
+const deg = r => r * 180 / Math.PI;
+
+// Odległość po kuli ziemskiej między dwoma punktami (wzór haversine), w metrach.
+export function dist(a, b) {
+  const dLat = rad(b[0] - a[0]);
+  const dLon = rad(b[1] - a[1]);
+  const s = Math.sin(dLat / 2) ** 2 +
+    Math.cos(rad(a[0])) * Math.cos(rad(b[0])) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(s)));
+}
+
+// Kierunek (azymut) z punktu a do b, w stopniach 0–360.
+export function bearing(a, b) {
+  const y = Math.sin(rad(b[1] - a[1])) * Math.cos(rad(b[0]));
+  const x = Math.cos(rad(a[0])) * Math.sin(rad(b[0])) -
+    Math.sin(rad(a[0])) * Math.cos(rad(b[0])) * Math.cos(rad(b[1] - a[1]));
+  return (deg(Math.atan2(y, x)) + 360) % 360;
+}
+
+// Skumulowany dystans: cum[i] = metry od startu do punktu i.
+export function cumulative(pts) {
+  const cum = new Float64Array(pts.length);
+  for (let i = 1; i < pts.length; i++) cum[i] = cum[i - 1] + dist(pts[i - 1], pts[i]);
+  return cum;
+}
+
+export function length(pts) {
+  const c = cumulative(pts);
+  return c.length ? c[c.length - 1] : 0;
+}
+
+// Suma podjazdów (m). Wygładzamy szum GPS progiem 3 m.
+export function ascent(pts) {
+  let up = 0, ref = null;
+  for (const p of pts) {
+    if (p[2] == null || isNaN(p[2])) continue;
+    if (ref == null) { ref = p[2]; continue; }
+    const d = p[2] - ref;
+    if (d > 3) { up += d; ref = p[2]; } else if (d < -3) ref = p[2];
+  }
+  return up;
+}
+
+// Punkt leżący dokładnie `m` metrów od startu (interpolacja liniowa).
+export function pointAt(pts, cum, m) {
+  if (m <= 0) return pts[0];
+  const last = pts.length - 1;
+  if (m >= cum[last]) return pts[last];
+  let lo = 0, hi = last;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (cum[mid] < m) lo = mid; else hi = mid; }
+  const seg = cum[hi] - cum[lo] || 1;
+  const t = (m - cum[lo]) / seg;
+  return [pts[lo][0] + (pts[hi][0] - pts[lo][0]) * t, pts[lo][1] + (pts[hi][1] - pts[lo][1]) * t];
+}
+
+// Próbki co `step` metrów (zawsze z początkiem i końcem). Zwraca [{p, m}].
+export function sampleEvery(pts, step) {
+  const cum = cumulative(pts);
+  const total = cum[cum.length - 1] || 0;
+  const out = [];
+  for (let m = 0; m < total; m += step) out.push({ p: pointAt(pts, cum, m), m });
+  out.push({ p: pts[pts.length - 1], m: total });
+  return out;
+}
+
+// Wycięcie odcinka trasy od km `fromKm` do km `toKm`.
+export function slice(pts, fromKm, toKm) {
+  const cum = cumulative(pts);
+  const a = fromKm * 1000, b = toKm * 1000;
+  const out = [pointAt(pts, cum, a)];
+  for (let i = 0; i < pts.length; i++) if (cum[i] > a && cum[i] < b) out.push(pts[i]);
+  out.push(pointAt(pts, cum, b));
+  return out;
+}
+
+// Upraszczanie linii algorytmem Douglasa-Peuckera.
+// Usuwa punkty, które odbiegają od prostej o mniej niż `tol` metrów.
+// Po co? Plik TET ma dziesiątki tysięcy punktów — mapa i eksport działają szybciej.
+export function simplify(pts, tol) {
+  if (pts.length < 3) return pts.slice();
+  const keep = new Uint8Array(pts.length);
+  keep[0] = keep[pts.length - 1] = 1;
+  const stack = [[0, pts.length - 1]];
+  // Rzut na płaszczyznę lokalną (wystarczająco dokładny dla krótkich odcinków).
+  const k = Math.cos(rad(pts[0][0]));
+  const xy = pts.map(p => [p[1] * 111320 * k, p[0] * 110540]);
+  while (stack.length) {
+    const [s, e] = stack.pop();
+    let maxD = 0, idx = -1;
+    const [x1, y1] = xy[s], [x2, y2] = xy[e];
+    const dx = x2 - x1, dy = y2 - y1, L2 = dx * dx + dy * dy || 1e-9;
+    for (let i = s + 1; i < e; i++) {
+      const [x, y] = xy[i];
+      let t = ((x - x1) * dx + (y - y1) * dy) / L2;
+      t = Math.max(0, Math.min(1, t));
+      const d = Math.hypot(x - (x1 + t * dx), y - (y1 + t * dy));
+      if (d > maxD) { maxD = d; idx = i; }
+    }
+    if (maxD > tol && idx > 0) { keep[idx] = 1; stack.push([s, idx], [idx, e]); }
+  }
+  return pts.filter((_, i) => keep[i]);
+}
+
+// "Krętość" trasy: suma zmian kierunku (stopnie) na kilometr.
+// Liczymy na trasie przepróbkowanej co 50 m, żeby gęstość punktów nie zawyżała wyniku.
+// Orientacyjnie: autostrada ~5–15°/km, zwykła krajówka ~20–40, kręta droga lokalna 60+.
+export function curviness(pts) {
+  const total = length(pts);
+  if (total < 500) return 0;
+  const s = sampleEvery(pts, 50).map(o => o.p);
+  let sum = 0;
+  for (let i = 2; i < s.length; i++) {
+    const b1 = bearing(s[i - 2], s[i - 1]), b2 = bearing(s[i - 1], s[i]);
+    let d = Math.abs(b2 - b1); if (d > 180) d = 360 - d;
+    if (d < 120) sum += d; // ostre "zawrotki" to zwykle artefakty, pomijamy
+  }
+  return sum / (total / 1000);
+}
+
+// Najbliższy punkt trasy do punktu q: zwraca {i, d} (indeks i odległość w m).
+// Liniowo, ale na uproszczonej trasie to szybkie.
+export function nearest(pts, q) {
+  let best = { i: 0, d: Infinity };
+  for (let i = 0; i < pts.length; i++) {
+    const d = dist(pts[i], q);
+    if (d < best.d) best = { i, d };
+  }
+  return best;
+}
+
+export function bounds(pts) {
+  let s = 90, w = 180, n = -90, e = -180;
+  for (const p of pts) { s = Math.min(s, p[0]); n = Math.max(n, p[0]); w = Math.min(w, p[1]); e = Math.max(e, p[1]); }
+  return [[s, w], [n, e]];
+}
+
+export const km = m => (m / 1000).toFixed(m < 10000 ? 1 : 0);
+export function hhmm(sec) {
+  const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
+  return `${h} h ${String(m).padStart(2, '0')} min`;
+}
+
+// Gdzie tankować: od startu (pełny bak) wybieramy NAJDALSZĄ stację w zasięgu — tzw. algorytm zachłanny.
+export function planStops(stationsKm, totalKm, range) {
+  const stops = [], gaps = [];
+  let pos = 0;
+  const s = [...stationsKm].sort((a, b) => a - b);
+  while (pos + range < totalKm) {
+    const reach = s.filter(k => k > pos + 0.5 && k <= pos + range);
+    if (!reach.length) {
+      const next = s.find(k => k > pos);
+      gaps.push({ from: pos, to: next ?? totalKm });
+      if (next == null) break;
+      pos = next; stops.push(next); continue;
+    }
+    pos = reach[reach.length - 1]; stops.push(pos);
+  }
+  return { stops, gaps };
+}
+

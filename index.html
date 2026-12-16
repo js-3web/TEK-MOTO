@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <!-- viewport-fit=cover: aplikacja wypełnia ekran iPhone'a także pod "wycięciem" -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#14161a">
+  <!-- Te trzy linie pozwalają dodać stronę do ekranu głównego iPhone'a jak aplikację -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="TEK-MOTO">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <title>TEK-MOTO · planer tras</title>
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <div id="map" aria-label="Mapa"></div>
+
+  <!-- Pasek z podsumowaniem trasy -->
+  <header id="summary" class="hidden">
+    <div id="sumName">—</div>
+    <div id="sumStats"></div>
+  </header>
+
+  <!-- Dolny panel z zakładkami -->
+  <section id="sheet" class="half">
+    <button id="grip" aria-label="Zwiń lub rozwiń panel"><span></span></button>
+    <nav id="tabs">
+      <button data-tab="plan" class="active">🧭 Plan</button>
+      <button data-tab="gpx">📂 GPX</button>
+      <button data-tab="weather">🌦️ Pogoda</button>
+      <button data-tab="fuel">⛽ Paliwo</button>
+      <button data-tab="export">📤 Eksport</button>
+      <button data-tab="ai">🤖 AI</button>
+      <button data-tab="settings">⚙️</button>
+    </nav>
+
+    <div class="tab active" id="tab-plan">
+      <div class="row">
+        <input id="search" type="search" placeholder="Szukaj miejsca, np. Krasnobród" autocomplete="off">
+        <button id="searchBtn">Szukaj</button>
+      </div>
+      <ul id="searchResults" class="list"></ul>
+      <div class="row">
+        <button id="locBtn" class="ghost">📍 Tu jestem</button>
+        <label class="toggle"><input type="checkbox" id="tapAdd" checked> dodawaj punkty dotknięciem mapy</label>
+      </div>
+      <ol id="wpList" class="list wp"></ol>
+      <div class="row">
+        <select id="mode">
+          <option value="fast">Trasa szybka</option>
+          <option value="curvy" selected>Trasa kręta</option>
+        </select>
+        <button id="routeBtn" class="primary">Wyznacz trasę</button>
+      </div>
+      <div class="row small">
+        <button id="loopBtn" class="ghost">↩︎ Zamknij pętlę</button>
+        <button id="clearBtn" class="ghost">🗑️ Wyczyść</button>
+      </div>
+      <ul id="candidates" class="list"></ul>
+      <p class="hint">„Kręta” sprawdza kilka wariantów z dwóch silników tras i wybiera ten z największą liczbą zakrętów na km, o ile nie jest dłuższy niż 1,5× najkrótszy. To przybliżenie — na pewną krętość dodaj punkty pośrednie na drogach, które znasz.</p>
+    </div>
+
+    <div class="tab" id="tab-gpx">
+      <label class="file">📂 Wczytaj plik GPX (TET, RATS, własny)
+        <input id="gpxFile" type="file" accept=".gpx,application/gpx+xml,application/xml,text/xml">
+      </label>
+      <ul id="gpxTracks" class="list"></ul>
+      <div id="gpxActions" class="hidden">
+        <div class="row small">
+          <button id="gpxAll" class="ghost">Zaznacz wszystkie</button>
+          <button id="gpxNone" class="ghost">Odznacz</button>
+        </div>
+        <label class="toggle"><input type="checkbox" id="gpxOff" checked> to trasa terenowa (szuter, TET/RATS)</label>
+        <button id="gpxUse" class="primary wide">Użyj zaznaczonych śladów</button>
+      </div>
+      <div id="sliceBox" class="hidden">
+        <h4>Odcinek do przejechania</h4>
+        <div class="row">
+          <label>od km <input id="sliceFrom" type="number" min="0" step="1" value="0"></label>
+          <label>do km <input id="sliceTo" type="number" min="0" step="1"></label>
+          <button id="sliceBtn">Wytnij</button>
+        </div>
+        <p class="hint">Tip: dotknij trasy na mapie, żeby zobaczyć, który to kilometr.</p>
+      </div>
+      <p class="hint">Pliki TET pobieraj zawsze najnowsze z transeurotrail.org tuż przed wyjazdem. Regulamin TET pozwala używać ich tylko prywatnie — dlatego aplikacja ich nie zawiera ani nigdzie nie wysyła.</p>
+    </div>
+
+    <div class="tab" id="tab-weather">
+      <div class="row">
+        <label>Start <input id="depart" type="datetime-local"></label>
+        <button id="weatherBtn" class="primary">Sprawdź pogodę</button>
+      </div>
+      <div id="weatherOut"></div>
+      <p class="hint">Pogoda liczona na godzinę, o której (wg średniej prędkości z Ustawień) będziesz w danym miejscu. Prognoza sięga 16 dni. Dane: Open-Meteo.com (CC BY 4.0).</p>
+    </div>
+
+    <div class="tab" id="tab-fuel">
+      <button id="fuelBtn" class="primary wide">Znajdź stacje wzdłuż trasy</button>
+      <div id="fuelOut"></div>
+      <p class="hint">Stacje z OpenStreetMap — mogą być nieaktualne lub zamknięte nocą. Zasięg liczony z ustawień: zbiornik, spalanie, rezerwa.</p>
+    </div>
+
+    <div class="tab" id="tab-export">
+      <h4>Do OsmAnd (teren i asfalt, wg śladu)</h4>
+      <button id="gpxExport" class="primary wide">Udostępnij / pobierz GPX</button>
+      <p class="hint">W OsmAnd: otwórz plik → Nawigacja → „Śledź ślad”.</p>
+      <h4>Do Google Maps (tylko asfalt)</h4>
+      <div id="gmOut"></div>
+      <h4>Zapisane w telefonie</h4>
+      <div class="row"><button id="saveBtn">💾 Zapisz obecną trasę</button></div>
+      <ul id="savedList" class="list"></ul>
+    </div>
+
+    <div class="tab" id="tab-ai">
+      <textarea id="aiPrompt" rows="4" placeholder="Np. Pętla ok. 250 km z Lublina przez Roztocze, kręte drogi, powrót przed 18:00."></textarea>
+      <div class="row">
+        <button id="aiPlan" class="primary">Zaplanuj trasę</button>
+        <button id="aiReview">Oceń obecną trasę</button>
+      </div>
+      <div id="aiOut" class="ai"></div>
+      <p class="hint">AI może się mylić — szczególnie co do legalności dróg leśnych. Sprawdzaj oznakowanie na miejscu. Każde zapytanie kosztuje kilka groszy z Twojego konta Anthropic.</p>
+    </div>
+
+    <div class="tab" id="tab-settings">
+      <div class="grid">
+        <label>Prędkość asfalt (km/h)<input id="s-speedRoad" type="number"></label>
+        <label>Prędkość teren (km/h)<input id="s-speedOff" type="number"></label>
+        <label>Zbiornik (l)<input id="s-tank" type="number" step="0.5"></label>
+        <label>Spalanie (l/100 km)<input id="s-consumption" type="number" step="0.1"></label>
+        <label>Rezerwa (l)<input id="s-reserve" type="number" step="0.5"></label>
+        <label>Stacje do (m od trasy)<input id="s-fuelRadius" type="number" step="100"></label>
+        <label>Pogoda co (km)<input id="s-weatherStepKm" type="number"></label>
+        <label>Odcinek Google (km)<input id="s-gmSegKm" type="number"></label>
+        <label>Punkty w linku Google<input id="s-gmPerSeg" type="number" min="1" max="9"></label>
+      </div>
+      <label>Klucz API Anthropic<input id="s-apiKey" type="password" placeholder="sk-ant-..." autocomplete="off"></label>
+      <label>Model AI<input id="s-model" type="text"></label>
+      <p id="rangeInfo" class="hint"></p>
+      <button id="saveSettings" class="primary wide">Zapisz ustawienia</button>
+      <p class="hint">Klucz zostaje tylko w tym telefonie (localStorage) i trafia wyłącznie do api.anthropic.com. Mapy © autorzy OpenStreetMap. Trasy: OSRM, BRouter. Pogoda: Open-Meteo. Wersja <span id="ver"></span>.</p>
+    </div>
+  </section>
+
+  <div id="toast" role="status"></div>
+
+  <script src="vendor/leaflet/leaflet.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

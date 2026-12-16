@@ -1,0 +1,48 @@
+// store.js — zapisywanie danych w telefonie.
+// - Ustawienia (małe) → localStorage: prosty schowek "klucz → tekst".
+// - Trasy (duże, plik TET może mieć kilka MB) → IndexedDB: baza danych wbudowana
+//   w przeglądarkę. Dane zostają w telefonie, nigdzie nie są wysyłane.
+
+const DEFAULTS = {
+  speedRoad: 70,        // średnia prędkość na asfalcie, km/h (z postojami)
+  speedOff: 35,         // średnia prędkość na szutrze/TET, km/h
+  tank: 20,             // zbiornik Explorera XCx wg instrukcji: 20 l
+  consumption: 6.0,     // spalanie l/100 km (ustaw swoje!)
+  reserve: 4,           // rezerwa, której nie planujemy zużyć, l
+  fuelRadius: 1500,     // jak daleko od trasy szukać stacji, m
+  gmSegKm: 80,          // długość odcinka linku Google Maps
+  gmPerSeg: 9,          // punkty pośrednie w linku (max 9)
+  weatherStepKm: 25,    // co ile km sprawdzać pogodę
+  apiKey: '',
+  model: 'claude-sonnet-5-5'
+};
+
+export function loadSettings() {
+  try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem('tekmoto.settings') || '{}') }; }
+  catch { return { ...DEFAULTS }; }
+}
+export function saveSettings(s) {
+  try { localStorage.setItem('tekmoto.settings', JSON.stringify(s)); } catch { }
+}
+
+// ---- IndexedDB: mała "obietnicowa" (Promise) nakładka ----
+function db() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open('tekmoto', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('routes', { keyPath: 'id' });
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+async function tx(mode, fn) {
+  const d = await db();
+  return new Promise((res, rej) => {
+    const t = d.transaction('routes', mode);
+    const out = fn(t.objectStore('routes'));
+    t.oncomplete = () => res(out?.result ?? out);
+    t.onerror = () => rej(t.error);
+  });
+}
+export const saveRoute = r => tx('readwrite', s => s.put(r));
+export const deleteRoute = id => tx('readwrite', s => s.delete(id));
+export const listRoutes = () => tx('readonly', s => s.getAll());

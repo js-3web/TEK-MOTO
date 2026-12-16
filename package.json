@@ -1,0 +1,8 @@
+{
+  "name": "tek-moto",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Planer tras motocyklowych (PWA) — GitHub Pages",
+  "scripts": { "test": "node --test tests/unit.test.mjs" }
+}
