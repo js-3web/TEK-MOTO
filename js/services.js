@@ -7,7 +7,7 @@
 //  - BRouter (brouter.de)            — drugi silnik tras, daje inne warianty
 //  - Nominatim (OpenStreetMap)       — wyszukiwanie miejscowości; limit: 1 zapytanie/s
 //  - Open-Meteo                      — prognoza pogody; dane na licencji CC BY 4.0
-//  - Overpass API                    — stacje paliw z bazy OpenStreetMap
+//  - Overpass API + Nominatim         — stacje paliw z bazy OpenStreetMap
 //  - Anthropic (Claude)              — asystent AI; potrzebny WŁASNY klucz API
 
 // ---------- pomocnik: kolejka, żeby nie przekraczać limitu 1 zapytanie/s ----------
@@ -118,29 +118,84 @@ export function wmo(code) {
   return m[code] || ['❔', 'brak danych'];
 }
 
-// ---------- Overpass (stacje paliw) ----------
-// Szuka stacji w promieniu `radius` m wzdłuż linii (lista punktów co kilka km).
-export async function fuelAlong(linePts, radius = 1500) {
-  const out = new Map();
-  for (let i = 0; i < linePts.length; i += 250) {
-    const chunk = linePts.slice(Math.max(0, i - 1), i + 250);
-    const line = chunk.map(p => `${p[0].toFixed(5)},${p[1].toFixed(5)}`).join(',');
-    const query = `[out:json][timeout:60];nwr["amenity"="fuel"](around:${radius},${line});out center tags;`;
-    const j = await getJson('https://overpass-api.de/api/interpreter', {
-      method: 'POST', body: new URLSearchParams({ data: query })
-    }, 90000);
-    for (const el of j.elements) {
-      const lat = el.lat ?? el.center?.lat, lon = el.lon ?? el.center?.lon;
-      if (lat == null) continue;
-      const t = el.tags || {};
-      out.set(el.type + el.id, {
-        lat, lon,
-        name: t.name || t.brand || t.operator || 'Stacja paliw',
-        hours: t.opening_hours || '', brand: t.brand || ''
-      });
-    }
+// ---------- Stacje paliw ----------
+// Źródło 1: Overpass API (baza OpenStreetMap). Publiczne serwery bywają przeciążone
+// albo zwracają błąd w treści odpowiedzi przy statusie 200 — dlatego:
+//  - pytamy po kolei kilka serwerów,
+//  - używamy lekkiego zapytania o prostokąty (bbox) wzdłuż trasy,
+//  - odległość od trasy liczymy sami, już w telefonie.
+// Źródło 2 (awaryjne): Nominatim — wyszukiwarka OSM, inna infrastruktura.
+const OVERPASS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter'
+];
+
+// Dzieli trasę na kawałki ~`chunkKm` km i zwraca prostokąty [S, W, N, E] powiększone o `radius`.
+export function routeBoxes(linePts, radius, chunkKm = 40) {
+  const boxes = [];
+  const step = Math.max(2, Math.round(chunkKm / 2)); // punkty linii są co ~2 km
+  for (let i = 0; i < linePts.length - 1; i += step) {
+    const part = linePts.slice(i, i + step + 1);
+    let s = 90, w = 180, n = -90, e = -180;
+    for (const p of part) { s = Math.min(s, p[0]); n = Math.max(n, p[0]); w = Math.min(w, p[1]); e = Math.max(e, p[1]); }
+    const dLat = radius / 111000, dLon = radius / (111000 * Math.cos(s * Math.PI / 180));
+    boxes.push([s - dLat, w - dLon, n + dLat, e + dLon]);
   }
-  return [...out.values()];
+  return boxes;
+}
+
+async function overpassQuery(query) {
+  const errors = [];
+  for (const url of OVERPASS) {
+    try {
+      const res = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: query }), signal: AbortSignal.timeout(35000) });
+      const text = await res.text();
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      let j;
+      try { j = JSON.parse(text); } catch { throw new Error('odpowiedź nie jest JSON: ' + text.replace(/<[^>]+>/g, ' ').trim().slice(0, 80)); }
+      // Błąd w treści, np. "runtime error: Query timed out" — elementów wtedy brak.
+      if (j.remark && /error|timed out|out of memory/i.test(j.remark)) throw new Error(j.remark.slice(0, 100));
+      return { elements: j.elements || [], server: new URL(url).host };
+    } catch (e) { errors.push(`${new URL(url).host}: ${e.name === 'TimeoutError' ? 'brak odpowiedzi' : e.message}`); }
+  }
+  throw new Error(errors.join(' | '));
+}
+
+async function nominatimFuel(boxes) {
+  const out = [];
+  for (const [s, w, n, e] of boxes) {
+    await throttle('nominatim');
+    const q = new URLSearchParams({ format: 'jsonv2', q: 'fuel', viewbox: `${w},${n},${e},${s}`, bounded: '1', limit: '50', extratags: '1' });
+    const j = await getJson(`https://nominatim.openstreetmap.org/search?${q}`);
+    for (const r of j) if (r.category === 'amenity' && r.type === 'fuel')
+      out.push({ id: 'n' + r.osm_type + r.osm_id, lat: +r.lat, lon: +r.lon, name: r.name || r.display_name.split(',')[0] || 'Stacja paliw', hours: r.extratags?.opening_hours || '' });
+  }
+  return out;
+}
+
+// Zwraca {stations:[{lat, lon, name, hours}], source, note}
+export async function fuelAlong(linePts, radius = 1500) {
+  const boxes = routeBoxes(linePts, radius);
+  let stations = [], source = '', note = '';
+  try {
+    const parts = [];
+    for (let i = 0; i < boxes.length; i += 40) { // max 40 prostokątów w jednym zapytaniu
+      const body = boxes.slice(i, i + 40).map(b => `nwr["amenity"="fuel"](${b.map(v => v.toFixed(4)).join(',')});`).join('');
+      parts.push(await overpassQuery(`[out:json][timeout:30];(${body});out center tags;`));
+    }
+    source = 'OpenStreetMap (Overpass, ' + parts[0].server + ')';
+    stations = parts.flatMap(p => p.elements).map(el => {
+      const t = el.tags || {};
+      return { id: el.type + el.id, lat: el.lat ?? el.center?.lat, lon: el.lon ?? el.center?.lon,
+        name: t.name || t.brand || t.operator || 'Stacja paliw', hours: t.opening_hours || '' };
+    }).filter(x => x.lat != null);
+  } catch (e) {
+    note = 'Overpass niedostępny (' + e.message + '). Użyto wyszukiwarki Nominatim — może pominąć część stacji.';
+    stations = await nominatimFuel(boxes);
+    source = 'OpenStreetMap (Nominatim)';
+  }
+  const uniq = new Map(stations.map(x => [x.id, x]));
+  return { stations: [...uniq.values()], source, note };
 }
 
 // ---------- Claude (asystent AI) ----------

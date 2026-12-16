@@ -12,7 +12,7 @@ import { splitToLinks } from './gmaps.js';
 import * as S from './services.js';
 import { loadSettings, saveSettings, saveRoute, listRoutes, deleteRoute } from './store.js';
 
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
 
@@ -327,10 +327,11 @@ const rangeKm = () => (state.settings.tank - state.settings.reserve) / state.set
 $('fuelBtn').onclick = () => busy($('fuelBtn'), async () => {
   const r = needRoute();
   const line = G.sampleEvery(r.pts, 2000).map(o => o.p);
-  const st = await S.fuelAlong(line, state.settings.fuelRadius);
+  const { stations, source, note } = await S.fuelAlong(line, state.settings.fuelRadius);
+  // Serwer zwraca stacje z prostokątów — zostawiamy tylko te bliżej trasy niż zadany promień.
   const simp = G.simplify(r.pts, 20), simpCum = G.cumulative(simp);
-  st.forEach(s => { const n = G.nearest(simp, [s.lat, s.lon]); s.km = simpCum[n.i] / 1000; s.off = n.d; });
-  st.sort((a, b) => a.km - b.km);
+  stations.forEach(s => { const n = G.nearestOnLine(simp, [s.lat, s.lon]); s.km = (simpCum[n.i] + n.along) / 1000; s.off = n.d; });
+  const st = stations.filter(s => s.off <= state.settings.fuelRadius).sort((a, b) => a.km - b.km);
   state.fuel = st;
   const total = r.lengthM / 1000, range = rangeKm();
   const { stops, gaps } = planStops(st.map(s => s.km), total, range);
@@ -342,7 +343,9 @@ $('fuelBtn').onclick = () => busy($('fuelBtn'), async () => {
       : `Wystarczy ${stops.length ? `tankować na km: <b>${stops.map(k => k.toFixed(0)).join(', ')}</b>` : 'jeden bak'}.`) + '</div>';
   html += `<table><tr><th>km</th><th>stacja</th><th>od trasy</th></tr>` + st.map(s =>
     `<tr${stops.some(k => Math.abs(k - s.km) < 0.01) ? ' style="background:rgba(255,138,31,.15)"' : ''}><td>${s.km.toFixed(0)}</td><td>${esc(s.name)}${s.hours ? `<div class="sub">${esc(s.hours)}</div>` : ''}</td><td>${(s.off / 1000).toFixed(1)} km</td></tr>`).join('') + '</table>';
-  if (!st.length) html += '<p class="hint">Nie znaleziono stacji w zadanym promieniu.</p>';
+  if (!st.length) html += `<p class="hint">Brak stacji do ${state.settings.fuelRadius} m od trasy (serwer zwrócił ${stations.length} w okolicy). Zwiększ promień w Ustawieniach.</p>`;
+  if (note) html = `<div class="alert warn">${esc(note)}</div>` + html;
+  html += `<p class="hint">Źródło: ${esc(source)}.</p>`;
   $('fuelOut').innerHTML = html;
 });
 

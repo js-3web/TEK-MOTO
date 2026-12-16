@@ -56,3 +56,20 @@ test('planowanie tankowania', () => {
   const g = G.planStops([100, 500], 700, 250);
   assert.deepEqual(g.gaps, [{ from: 100, to: 500 }]); // dziura 400 km > zasięg 250
 });
+
+test('najbliższy punkt na linii: stacja obok środka odcinka', () => {
+  const line = [[51.0, 22.0], [51.0, 22.2]]; // ok. 14 km na wschód
+  const n = G.nearestOnLine(line, [51.005, 22.1]);
+  assert.equal(n.i, 0);
+  assert.ok(Math.abs(n.d - 556) < 15, `odległość ${n.d}`);
+  assert.ok(Math.abs(n.along - G.dist(line[0], line[1]) / 2) < 50, `wzdłuż ${n.along}`);
+});
+
+test('prostokąty wzdłuż trasy obejmują całą linię z zapasem', async () => {
+  const { routeBoxes } = await import('../js/services.js');
+  const line = Array.from({ length: 101 }, (_, i) => [51 + i * 0.018, 22]); // ~200 km co 2 km
+  const boxes = routeBoxes(line, 1500, 40);
+  assert.ok(boxes.length >= 5 && boxes.length <= 6, `boksów ${boxes.length}`);
+  for (const p of line) assert.ok(boxes.some(([s, w, n, e]) => p[0] >= s && p[0] <= n && p[1] >= w && p[1] <= e));
+  assert.ok(boxes[0][0] < 51 - 0.01, 'zapas na promień');
+});

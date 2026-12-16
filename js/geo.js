@@ -135,6 +135,23 @@ export function nearest(pts, q) {
   return best;
 }
 
+// Najbliższy punkt NA ODCINKACH linii (dokładniej niż najbliższy wierzchołek).
+// Zwraca {i, along, d}: indeks początku odcinka, metry wzdłuż odcinka, odległość od linii.
+export function nearestOnLine(pts, q) {
+  const k = Math.cos(rad(q[0]));
+  const X = p => (p[1] - q[1]) * 111320 * k, Y = p => (p[0] - q[0]) * 110540;
+  let best = { i: 0, along: 0, d: Infinity };
+  for (let i = 0; i < pts.length - 1; i++) {
+    const x1 = X(pts[i]), y1 = Y(pts[i]), x2 = X(pts[i + 1]), y2 = Y(pts[i + 1]);
+    const dx = x2 - x1, dy = y2 - y1, L2 = dx * dx + dy * dy;
+    const t = L2 ? Math.max(0, Math.min(1, -(x1 * dx + y1 * dy) / L2)) : 0;
+    const d = Math.hypot(x1 + t * dx, y1 + t * dy);
+    if (d < best.d) best = { i, along: t * Math.sqrt(L2), d };
+  }
+  if (pts.length === 1) best.d = dist(pts[0], q);
+  return best;
+}
+
 export function bounds(pts) {
   let s = 90, w = 180, n = -90, e = -180;
   for (const p of pts) { s = Math.min(s, p[0]); n = Math.max(n, p[0]); w = Math.min(w, p[1]); e = Math.max(e, p[1]); }
