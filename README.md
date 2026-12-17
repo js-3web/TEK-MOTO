@@ -4,12 +4,12 @@ Prywatna aplikacja webowa (PWA) do planowania wyjazdów motocyklem. Działa na i
 
 **Nawigacja w trakcie jazdy odbywa się w innych aplikacjach:** OsmAnd (teren, ślady GPX, CarPlay) albo Google Maps (asfalt, CarPlay). TEK-MOTO służy do przygotowania trasy.
 
-## Co potrafi (wersja 0.2)
+## Co potrafi (wersja 0.3)
 
 | Zakładka | Funkcja |
 |---|---|
 | 🧭 Plan | Punkty z wyszukiwarki, dotknięcia mapy albo GPS; trasa **szybka**, **kręta** (najlepszy z wariantów OSRM i BRouter) lub **bardzo kręta** (dodatkowo ~10 objazdów bocznymi drogami, wybór wg liczby łuków na km) |
-| 📂 GPX | Wczytanie pliku TET, RATS lub własnego, wybór śladów, wycięcie odcinka „od km … do km” |
+| 🏕️ TET/RATS | Pliki TET i RATS wczytane raz zostają w telefonie jako warstwy na mapie (TET żółty, RATS zielony). Stuknięcie śladu: jedź stąd do końca lub do początku, cały ślad albo wyznacz dojazd z Twojej pozycji. Jest też jednorazowy import innego GPX |
 | 🌦️ Pogoda | Prognoza na **godzinę przejazdu** w punktach co 25 km: opady, porywy, temperatura i ostrzeżenia |
 | ⛽ Paliwo | Stacje z OpenStreetMap wzdłuż trasy, miejsca tankowania przy zasięgu z ustawień, ostrzeżenie o dziurach |
 | 📤 Eksport | GPX do OsmAnd (przez „Udostępnij”), linki do Google Maps dzielone na odcinki, zapis tras w telefonie |
@@ -33,7 +33,7 @@ js/geo.js             matematyka: odległości, krętość, upraszczanie linii, 
 js/gpx.js             czytanie i zapis plików GPX (to zwykły XML)
 js/gmaps.js           budowa linków do Google Maps (limit 9 punktów na link)
 js/services.js        zapytania do usług: trasy, wyszukiwarka, pogoda, stacje, Claude
-js/store.js           zapis ustawień (localStorage) i tras (IndexedDB) w telefonie
+js/store.js           zapis ustawień (localStorage) oraz tras i warstw TET/RATS (IndexedDB) w telefonie
 sw.js                 service worker: aplikacja otwiera się także bez internetu
 manifest.webmanifest  opis aplikacji dla telefonu (nazwa, ikona, kolory)
 vendor/leaflet/       biblioteka map Leaflet 1.9.4 (licencja BSD-2)

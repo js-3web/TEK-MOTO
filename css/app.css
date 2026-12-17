@@ -105,3 +105,10 @@ a { color: var(--accent); }
 .leaflet-bottom { bottom: calc(48vh + 4px); transition: bottom .2s; }
 body:has(#sheet.min) .leaflet-bottom { bottom: calc(100px + var(--safe-b)); }
 body:has(#sheet.full) .leaflet-bottom { bottom: 88vh; }
+
+.row .file.grow { flex: 1; margin: 0; padding: 12px 6px; font-size: 15px; }
+.swatch { width: 14px; height: 14px; border-radius: 3px; flex-shrink: 0; }
+.popbtns { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.popbtns button { background: #ff8a1f; color: #111; border: 0; border-radius: 8px; padding: 8px 10px; min-height: 38px; font-weight: 600; font-size: 14px; }
+.leaflet-popup-content { font-size: 14px; }
+.locate-btn { width: 44px; height: 44px; font-size: 22px; background: #fff; border: 0; border-radius: 4px; cursor: pointer; display: grid; place-items: center; }

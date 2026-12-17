@@ -10,9 +10,9 @@ import { planStops } from './geo.js';
 import { parseGpx, joinTracks, writeGpx } from './gpx.js';
 import { splitToLinks } from './gmaps.js';
 import * as S from './services.js';
-import { loadSettings, saveSettings, saveRoute, listRoutes, deleteRoute } from './store.js';
+import { loadSettings, saveSettings, saveRoute, listRoutes, deleteRoute, saveLayer, deleteLayer, listLayers } from './store.js';
 
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
 
@@ -25,19 +25,22 @@ const state = {
   gpx: null,         // ostatnio wczytany plik: {tracks, wpts}
   weather: [],
   fuel: [],
+  me: null,         // [lat, lon] — ostatnio ustalona pozycja
+  layers: [],       // ślady TET/RATS zapisane w telefonie
 };
 
 // ---------------- MAPA ----------------
 // Leaflet to biblioteka do map. Kafelki (tiles) to małe obrazki 256×256 px,
 // z których składa się mapa; pobieramy je z serwerów OpenStreetMap.
-const map = L.map('map', { zoomControl: false, preferCanvas: true }).setView([51.25, 22.57], 9); // Lublin
+// tolerance: 12 px — łatwiej trafić palcem w cienką linię śladu
+const map = L.map('map', { zoomControl: false, renderer: L.canvas({ tolerance: 12 }) }).setView([51.25, 22.57], 9); // Lublin
 const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
 }).addTo(map);
 const topo = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
   maxZoom: 17, attribution: '© OpenStreetMap, SRTM | styl © <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)'
 });
-L.control.layers({ 'OpenStreetMap': osm, 'Topograficzna': topo }, null, { position: 'topright' }).addTo(map);
+const layerCtl = L.control.layers({ 'OpenStreetMap': osm, 'Topograficzna': topo }, null, { position: 'topright' }).addTo(map);
 L.control.zoom({ position: 'topright' }).addTo(map);
 
 const layers = {
@@ -126,15 +129,71 @@ $('searchBtn').onclick = () => busy($('searchBtn'), async () => {
 });
 $('search').addEventListener('keydown', e => { if (e.key === 'Enter') $('searchBtn').click(); });
 
-$('locBtn').onclick = () => {
-  if (!navigator.geolocation) return toast('Telefon nie udostępnia lokalizacji.');
-  navigator.geolocation.getCurrentPosition(p => {
-    const { latitude: lat, longitude: lon } = p.coords;
-    state.waypoints.unshift({ lat, lon, name: '📍 moja lokalizacja' });
-    renderWaypoints(); map.setView([lat, lon], 11);
-    layers.me.clearLayers(); L.circleMarker([lat, lon], { radius: 7, color: '#4aa3ff', fillOpacity: 1 }).addTo(layers.me);
-  }, err => toast('Brak dostępu do lokalizacji: ' + err.message, 4000), { enableHighAccuracy: true, timeout: 15000 });
-};
+// ---------------- LOKALIZACJA ----------------
+// navigator.geolocation to wbudowane API przeglądarki. iPhone pyta o zgodę;
+// jeśli raz odmówiono (albo wyłączone są usługi lokalizacji), dostajemy błąd z kodem:
+//   1 = brak zgody, 2 = brak sygnału, 3 = przekroczony czas.
+function getPosition(opts) {
+  return new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, opts));
+}
+async function locate() {
+  if (!('geolocation' in navigator)) throw new Error('Ta przeglądarka nie udostępnia lokalizacji.');
+  let p;
+  try {
+    p = await getPosition({ enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 });
+  } catch (e) {
+    if (e.code === 1) { showLocationHelp(); throw new Error('Brak zgody na lokalizację — instrukcja poniżej.'); }
+    // druga próba: mniej dokładnie (sieć/Wi-Fi), ale szybciej
+    try { p = await getPosition({ enableHighAccuracy: false, timeout: 15000, maximumAge: 300000 }); }
+    catch (e2) {
+      if (e2.code === 1) showLocationHelp();
+      throw new Error(e2.code === 3 ? 'Nie udało się ustalić pozycji w 15 s — spróbuj na zewnątrz.' : 'Brak sygnału lokalizacji.');
+    }
+  }
+  state.me = [p.coords.latitude, p.coords.longitude];
+  layers.me.clearLayers();
+  L.circle(state.me, { radius: p.coords.accuracy, color: '#4aa3ff', weight: 1, fillOpacity: .12, interactive: false }).addTo(layers.me);
+  L.circleMarker(state.me, { radius: 8, color: '#fff', weight: 2, fillColor: '#4aa3ff', fillOpacity: 1, interactive: false }).addTo(layers.me);
+  return state.me;
+}
+function showLocationHelp() {
+  const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  const box = document.createElement('div');
+  box.className = 'alert warn'; box.id = 'locHelp';
+  box.innerHTML = `<b>Jak włączyć lokalizację na iPhonie:</b><br>
+    1. Ustawienia → Prywatność i ochrona → Usługi lokalizacji → <b>włączone</b>.<br>
+    2. Tamże, na liście: <b>Witryny Safari → Podczas używania aplikacji</b> (+ włącz „Dokładna lokalizacja”).<br>
+    3. Otwórz ten adres w Safari, stuknij <b>aA</b> (lub ikonę ustawień) w pasku adresu → <b>Ustawienia witryny → Lokalizacja → Zezwalaj</b>.<br>
+    ${standalone ? '4. Jeśli w aplikacji z ekranu głównego dalej nie działa, a w Safari działa — to znany problem nowszych wersji iOS z aplikacjami webowymi. Wtedy planuj w karcie Safari albo ustaw start dotykiem mapy.' : ''}
+    <div class="row"><button id="locHelpClose" class="ghost">Zamknij</button></div>`;
+  document.getElementById('locHelp')?.remove();
+  $('tab-plan').prepend(box);
+  $('locHelpClose').onclick = () => box.remove();
+  document.querySelector('#tabs [data-tab=plan]').click();
+}
+
+$('locBtn').onclick = () => busy($('locBtn'), async () => {
+  const me = await locate();
+  state.waypoints.unshift({ lat: me[0], lon: me[1], name: '📍 moja lokalizacja' });
+  renderWaypoints(); map.setView(me, 11);
+});
+
+// Przycisk 📍 na mapie: tylko pokazuje, gdzie jestem.
+const LocateCtl = L.Control.extend({
+  options: { position: 'topright' },
+  onAdd() {
+    const b = L.DomUtil.create('button', 'leaflet-bar locate-btn');
+    b.title = 'Pokaż moją pozycję'; b.textContent = '📍';
+    L.DomEvent.disableClickPropagation(b);
+    b.onclick = async () => {
+      try { const me = await locate(); map.setView(me, Math.max(map.getZoom(), 12)); }
+      catch (e) { toast('❌ ' + e.message, 5000); }
+    };
+    return b;
+  }
+});
+new LocateCtl().addTo(map);
+
 $('loopBtn').onclick = () => {
   if (!state.waypoints.length) return;
   const f = state.waypoints[0]; addWaypoint(f.lat, f.lon, f.name + ' (powrót)');
@@ -304,6 +363,112 @@ $('sliceBtn').onclick = () => {
   if (!(b > a)) return toast('„do km” musi być większe niż „od km”.');
   setRoute({ ...r, name: `${r.name.replace(/ \(km .*\)$/, '')} (km ${a}–${b})`, pts: G.slice(base, a, b), full: base });
 };
+
+// ---------------- WARSTWY TET / RATS ----------------
+// Plik wczytujemy raz, upraszczamy (co ~8 m wystarczy do nawigacji wzrokowej i planowania)
+// i zapisujemy w IndexedDB. Przy każdym starcie aplikacja rysuje je z pamięci telefonu.
+const KIND_COLOR = { TET: '#ffd21f', RATS: '#3ccf7a', inne: '#b48cff' };
+const overlay = {}; // kind -> L.layerGroup (pozycje w przełączniku warstw)
+
+function kindGroup(kind) {
+  if (!overlay[kind]) {
+    overlay[kind] = L.layerGroup().addTo(map);
+    layerCtl.addOverlay(overlay[kind], `<span style="color:${KIND_COLOR[kind]}">■</span> ${kind}`);
+  }
+  return overlay[kind];
+}
+
+function drawLayers() {
+  Object.values(overlay).forEach(g => g.clearLayers());
+  for (const L1 of state.layers) {
+    const g = kindGroup(L1.kind);
+    L1.tracks.forEach((t, ti) => {
+      L.polyline(t.pts, { color: KIND_COLOR[L1.kind], weight: 4, opacity: .85, bubblingMouseEvents: false })
+        .on('click', e => trackPopup(L1, ti, e.latlng))
+        .addTo(g);
+    });
+  }
+  renderLayerList();
+}
+
+function renderLayerList() {
+  $('layerList').innerHTML = state.layers.map(l => {
+    const km = l.tracks.reduce((a, t) => a + G.length(t.pts), 0) / 1000;
+    return `<li><span class="swatch" style="background:${KIND_COLOR[l.kind]}"></span>
+      <span class="grow">${esc(l.name)}<div class="sub">${l.kind} · ${l.tracks.length} śladów · ${km.toFixed(0)} km · wczytano ${new Date(l.added).toLocaleDateString('pl-PL')}</div></span>
+      <button data-zoom="${l.id}">Pokaż</button><button data-rml="${l.id}">✕</button></li>`;
+  }).join('') || '<li class="sub">Brak — wczytaj plik TET lub RATS poniżej.</li>';
+}
+$('layerList').onclick = async e => {
+  const z = e.target.dataset.zoom, d = e.target.dataset.rml;
+  if (z) { const l = state.layers.find(x => x.id == z); fitRoute(l.tracks.flatMap(t => [t.pts[0], t.pts[t.pts.length - 1]])); setSheet('min'); }
+  if (d && confirm('Usunąć tę warstwę z telefonu?')) {
+    await deleteLayer(+d); state.layers = state.layers.filter(x => x.id != d); drawLayers();
+  }
+};
+
+document.querySelectorAll('.layerFile').forEach(inp => inp.onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  const kind = e.target.dataset.kind;
+  try {
+    toast('Wczytuję i upraszczam plik…', 8000);
+    const { tracks } = parseGpx(await f.text(), f.name.replace(/\.gpx$/i, ''));
+    if (!tracks.length) throw new Error('W pliku nie ma śladów.');
+    const simple = tracks.map(t => ({ name: t.name, pts: G.simplify(t.pts, 8).map(p => [+p[0].toFixed(6), +p[1].toFixed(6)]) }));
+    const layer = { id: Date.now(), kind, name: f.name.replace(/\.gpx$/i, ''), tracks: simple, added: new Date().toISOString() };
+    await saveLayer(layer);
+    state.layers.push(layer); drawLayers();
+    fitRoute(simple.flatMap(t => [t.pts[0], t.pts[t.pts.length - 1]]));
+    const pts0 = tracks.reduce((a, t) => a + t.pts.length, 0), pts1 = simple.reduce((a, t) => a + t.pts.length, 0);
+    toast(`${kind}: ${simple.length} śladów zapisanych w telefonie (punkty ${pts0} → ${pts1}).`, 5000);
+  } catch (err) { toast('❌ ' + err.message, 6000); }
+  e.target.value = '';
+});
+
+// Okienko po stuknięciu śladu na mapie.
+let popupCtx = null;
+function trackPopup(layer, ti, latlng) {
+  const t = layer.tracks[ti];
+  const n = G.nearestOnLine(t.pts, [latlng.lat, latlng.lng]);
+  const cum = G.cumulative(t.pts);
+  const kmHere = (cum[n.i] + n.along) / 1000, total = cum[cum.length - 1] / 1000;
+  popupCtx = { layer, ti, kmHere, point: G.pointAt(t.pts, cum, kmHere * 1000) };
+  L.popup({ maxWidth: 260 }).setLatLng(popupCtx.point).setContent(`
+    <b>${esc(t.name)}</b><br>${layer.kind} · ${total.toFixed(0)} km · tu: km ${kmHere.toFixed(1)}
+    <div class="popbtns">
+      <button data-pa="from">▶ Jedź stąd do końca (${(total - kmHere).toFixed(0)} km)</button>
+      <button data-pa="rev">◀ Jedź stąd do początku (${kmHere.toFixed(0)} km)</button>
+      <button data-pa="all">⟷ Cały ślad</button>
+      <button data-pa="go">🧭 Wyznacz dojazd tutaj</button>
+    </div>`).openOn(map);
+}
+// Popup Leaflet zatrzymuje kliknięcia, więc nasłuchujemy w fazie "capture" na całym dokumencie.
+document.addEventListener('click', async e => {
+  const act = e.target.dataset?.pa; if (!act || !popupCtx) return;
+  const { layer, ti, kmHere, point } = popupCtx;
+  const t = layer.tracks[ti], total = G.length(t.pts) / 1000;
+  map.closePopup();
+  if (act === 'go') {
+    // dojazd: z mojej pozycji (albo z pierwszego punktu na liście) do miejsca na śladzie
+    let start = null;
+    try { const me = await locate(); start = { lat: me[0], lon: me[1], name: '📍 moja lokalizacja' }; } catch { }
+    state.waypoints = [start || state.waypoints[0], { lat: point[0], lon: point[1], name: `${layer.kind}: ${t.name} km ${kmHere.toFixed(0)}` }].filter(Boolean);
+    renderWaypoints();
+    document.querySelector('#tabs [data-tab=plan]').click();
+    $('mode').value = 'fast';
+    if (state.waypoints.length >= 2) $('routeBtn').click();
+    else toast('Brak lokalizacji — dodaj punkt startu (wyszukaj lub dotknij mapy) i stuknij „Wyznacz trasę”.', 6000);
+    return;
+  }
+  let pts = t.pts, name = `${layer.kind}: ${t.name}`;
+  if (act === 'from') { pts = G.slice(t.pts, kmHere, total); name += ` (od km ${kmHere.toFixed(0)})`; }
+  if (act === 'rev') { pts = G.slice(t.pts, 0, kmHere).reverse(); name += ` (od km ${kmHere.toFixed(0)} wstecz)`; }
+  layers.candidates.clearLayers();
+  setRoute({ name, pts, offroad: true, source: layer.kind, full: pts });
+  $('sliceBox').classList.remove('hidden');
+  $('sliceFrom').value = 0; $('sliceTo').value = Math.ceil(state.route.lengthM / 1000);
+  toast('Trasa ustawiona. Sprawdź pogodę i paliwo, potem Eksport → GPX do OsmAnd.', 5000);
+}, true);
 
 // ---------------- POGODA ----------------
 function defaultDepart() {
@@ -489,6 +654,7 @@ $('ver').textContent = VERSION;
 
 // ---------------- START ----------------
 renderWaypoints();
+listLayers().then(l => { state.layers = l || []; drawLayers(); }).catch(err => console.warn('warstwy:', err));
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(err => console.warn('SW:', err));
 }

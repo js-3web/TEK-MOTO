@@ -30,17 +30,23 @@ export function saveSettings(s) {
 // ---- IndexedDB: mała "obietnicowa" (Promise) nakładka ----
 function db() {
   return new Promise((res, rej) => {
-    const r = indexedDB.open('tekmoto', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('routes', { keyPath: 'id' });
+    // Wersja 2 bazy: doszła szuflada "layers" na ślady TET/RATS.
+    // onupgradeneeded uruchamia się tylko przy zmianie numeru wersji.
+    const r = indexedDB.open('tekmoto', 2);
+    r.onupgradeneeded = () => {
+      const d = r.result;
+      if (!d.objectStoreNames.contains('routes')) d.createObjectStore('routes', { keyPath: 'id' });
+      if (!d.objectStoreNames.contains('layers')) d.createObjectStore('layers', { keyPath: 'id' });
+    };
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
   });
 }
-async function tx(mode, fn) {
+async function tx(mode, fn, store = 'routes') {
   const d = await db();
   return new Promise((res, rej) => {
-    const t = d.transaction('routes', mode);
-    const out = fn(t.objectStore('routes'));
+    const t = d.transaction(store, mode);
+    const out = fn(t.objectStore(store));
     t.oncomplete = () => res(out?.result ?? out);
     t.onerror = () => rej(t.error);
   });
@@ -48,3 +54,8 @@ async function tx(mode, fn) {
 export const saveRoute = r => tx('readwrite', s => s.put(r));
 export const deleteRoute = id => tx('readwrite', s => s.delete(id));
 export const listRoutes = () => tx('readonly', s => s.getAll());
+
+// Warstwy terenowe: {id, kind: 'TET'|'RATS'|'inne', name, tracks:[{name, pts}], added}
+export const saveLayer = l => tx('readwrite', s => s.put(l), 'layers');
+export const deleteLayer = id => tx('readwrite', s => s.delete(id), 'layers');
+export const listLayers = () => tx('readonly', s => s.getAll(), 'layers');

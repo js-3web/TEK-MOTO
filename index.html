@@ -29,7 +29,7 @@
     <button id="grip" aria-label="Zwiń lub rozwiń panel"><span></span></button>
     <nav id="tabs">
       <button data-tab="plan" class="active">🧭 Plan</button>
-      <button data-tab="gpx">📂 GPX</button>
+      <button data-tab="gpx">🏕️ TET/RATS</button>
       <button data-tab="weather">🌦️ Pogoda</button>
       <button data-tab="fuel">⛽ Paliwo</button>
       <button data-tab="export">📤 Eksport</button>
@@ -65,7 +65,16 @@
     </div>
 
     <div class="tab" id="tab-gpx">
-      <label class="file">📂 Wczytaj plik GPX (TET, RATS, własny)
+      <h4>Warstwy na mapie</h4>
+      <ul id="layerList" class="list"></ul>
+      <p class="hint">Wczytany raz plik zostaje w telefonie i jest widoczny na mapie: TET na żółto, RATS na zielono. Stuknij ślad na mapie, żeby nim jechać albo wyznaczyć do niego dojazd. Warstwy włączasz i wyłączasz przyciskiem ▤ w prawym górnym rogu mapy.</p>
+      <div class="row">
+        <label class="file grow">🟡 Wczytaj TET
+          <input type="file" data-kind="TET" class="layerFile" accept=".gpx,application/gpx+xml,application/xml,text/xml"></label>
+        <label class="file grow">🟢 Wczytaj RATS
+          <input type="file" data-kind="RATS" class="layerFile" accept=".gpx,application/gpx+xml,application/xml,text/xml"></label>
+      </div>
+      <label class="file">📂 Jednorazowo: inny plik GPX (bez zapisywania)
         <input id="gpxFile" type="file" accept=".gpx,application/gpx+xml,application/xml,text/xml">
       </label>
       <ul id="gpxTracks" class="list"></ul>
@@ -74,7 +83,7 @@
           <button id="gpxAll" class="ghost">Zaznacz wszystkie</button>
           <button id="gpxNone" class="ghost">Odznacz</button>
         </div>
-        <label class="toggle"><input type="checkbox" id="gpxOff" checked> to trasa terenowa (szuter, TET/RATS)</label>
+        <label class="toggle"><input type="checkbox" id="gpxOff" checked> to trasa terenowa (szuter)</label>
         <button id="gpxUse" class="primary wide">Użyj zaznaczonych śladów</button>
       </div>
       <div id="sliceBox" class="hidden">
@@ -86,7 +95,7 @@
         </div>
         <p class="hint">Tip: dotknij trasy na mapie, żeby zobaczyć, który to kilometr.</p>
       </div>
-      <p class="hint">Pliki TET pobieraj zawsze najnowsze z transeurotrail.org tuż przed wyjazdem. Regulamin TET pozwala używać ich tylko prywatnie — dlatego aplikacja ich nie zawiera ani nigdzie nie wysyła.</p>
+      <p class="hint">Skąd pliki: TET — transeurotrail.org (strona Polski, po akceptacji regulaminu); RATS — ze strony/grupy RATS. Pobieraj najnowsze przed sezonem: trasy się zmieniają, a stary plik może prowadzić przez zamknięty odcinek. Regulamin TET pozwala na użytek prywatny — pliki zostają tylko w Twoim telefonie.</p>
     </div>
 
     <div class="tab" id="tab-weather">
