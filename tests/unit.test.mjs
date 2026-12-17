@@ -97,3 +97,21 @@ test('punkty objazdu leżą z boku odcinka', () => {
   const left = G.sidePoint(a, b, 0.5, 10000);
   assert.ok(left[0] > 51.08 && left[0] < 51.1, `lewo = północ ${left}`);
 });
+
+test('edytor: sklejanie, dzielenie i wycinanie odcinków', () => {
+  const road = { type: 'road', name: 'dojazd', pts: [[51, 22], [51, 22.1]] };          // ~7 km
+  const track = { type: 'track', name: 'TET', pts: [[51, 22.1], [51, 22.3]] };          // ~14 km
+  const c = G.composeSegments([road, track]);
+  const L1 = G.dist(road.pts[0], road.pts[1]), L2 = G.dist(track.pts[0], track.pts[1]);
+  assert.equal(c.pts.length, 3, 'wspólny punkt nie jest dublowany');
+  assert.ok(Math.abs(c.bounds[1].from - L1) < 1 && Math.abs(c.bounds[1].to - L1 - L2) < 1);
+  const [a, b] = G.splitSegmentsAt([road, track], L1 + 5000);
+  assert.equal(a.length, 2); assert.equal(b.length, 1); assert.equal(b[0].type, 'track');
+  assert.ok(Math.abs(G.length(b[0].pts) - (L2 - 5000)) < 20);
+  const cut = G.sliceSegments([road, track], 3000, L1 + 3000);
+  assert.deepEqual(cut.map(s => s.type), ['road', 'track']);
+  assert.ok(Math.abs(cut.reduce((s, x) => s + G.length(x.pts), 0) - L1) < 20);
+  // czas: asfalt 70 km/h, teren 35 km/h
+  const t = G.timeAt(c.bounds, c.bounds[1].to, 70, 35);
+  assert.ok(Math.abs(t - (L1 / (70 / 3.6) + L2 / (35 / 3.6))) < 1);
+});

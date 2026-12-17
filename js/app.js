@@ -12,7 +12,7 @@ import { splitToLinks } from './gmaps.js';
 import * as S from './services.js';
 import { loadSettings, saveSettings, saveRoute, listRoutes, deleteRoute, saveLayer, deleteLayer, listLayers } from './store.js';
 
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
 
@@ -27,6 +27,8 @@ const state = {
   fuel: [],
   me: null,         // [lat, lon] — ostatnio ustalona pozycja
   layers: [],       // ślady TET/RATS zapisane w telefonie
+  history: [],      // poprzednie wersje trasy (do „Cofnij”)
+  pick: null,       // tryb wskazywania punktów na mapie
 };
 
 // ---------------- MAPA ----------------
@@ -105,6 +107,7 @@ function addWaypoint(lat, lon, name) {
 }
 
 map.on('click', e => {
+  if (state.pick) { handlePick(e.latlng); return; } // tryb wskazywania punktów (edytor)
   // Dotknięcie mapy: w zakładce Plan dodaje punkt; gdy jest trasa — pokazuje kilometr.
   const planOpen = $('tab-plan').classList.contains('active');
   if (planOpen && $('tapAdd').checked) { addWaypoint(e.latlng.lat, e.latlng.lng); return; }
@@ -296,37 +299,194 @@ function fitRoute(pts, maxZoom = 15) {
 }
 
 // ---------------- AKTYWNA TRASA ----------------
+// Trasa zawsze składa się z odcinków (route.segments): 'track' = teren (żółty), 'road' = asfalt.
 function setRoute(route, fit = true) {
-  route.pts = route.pts.filter(p => isFinite(p[0]) && isFinite(p[1]));
+  if (!route.segments) route.segments = [{ type: route.offroad ? 'track' : 'road', name: route.name, pts: route.pts }];
+  route.segments = route.segments
+    .map(sg => ({ ...sg, pts: sg.pts.filter(p => isFinite(p[0]) && isFinite(p[1])) }))
+    .filter(sg => sg.pts.length > 1);
+  if (!route.segments.length) throw new Error('Trasa jest pusta.');
+  const c = G.composeSegments(route.segments);
+  route.pts = c.pts; route.bounds = c.bounds;
+  route.offroad = route.segments.some(sg => sg.type === 'track');
   route.cum = G.cumulative(route.pts);
   route.lengthM = route.cum[route.cum.length - 1];
   route.curv = G.bendiness(route.pts);
   route.asc = G.ascent(route.pts);
+  if (fit !== null) { state.fuelRaw = null; state.history = []; } // nowa trasa (nie edycja): stare stacje i historia nieaktualne
   state.route = route; state.weather = []; state.fuel = [];
-  layers.weather.clearLayers(); layers.fuel.clearLayers(); $('weatherOut').innerHTML = ''; $('fuelOut').innerHTML = '';
+  layers.weather.clearLayers(); layers.fuel.clearLayers();
+  $('weatherOut').innerHTML = ''; $('fuelOut').innerHTML = ''; $('editInfo').innerHTML = '';
   drawRoute();
-  fitRoute(route.pts, fit ? 15 : 13);
-  renderSummary();
+  if (fit !== null) fitRoute(route.pts, fit ? 15 : 13);
+  renderSummary(); renderEditor();
+  $('sliceBox').classList.remove('hidden');
+  $('sliceFrom').value = 0; $('sliceTo').value = Math.ceil(route.lengthM / 1000);
 }
-function speedFor(r) { return r.offroad ? state.settings.speedOff : state.settings.speedRoad; }
+// Czas jazdy do metra m (różne prędkości: asfalt / teren).
+const timeTo = (r, m) => G.timeAt(r.bounds, m, state.settings.speedRoad, state.settings.speedOff);
+const avgSpeed = r => r.lengthM / 1000 / (timeTo(r, r.lengthM) / 3600);
 function renderSummary() {
   const r = state.route; if (!r) return;
   $('summary').classList.remove('hidden');
   $('sumName').textContent = r.name;
-  const sec = r.lengthM / 1000 / speedFor(r) * 3600;
-  $('sumStats').textContent = `${G.km(r.lengthM)} km · ~${G.hhmm(sec)} · zakręty ${r.curv.toFixed(0)}°/km` +
-    (r.asc ? ` · ↗ ${Math.round(r.asc)} m` : '') + (r.offroad ? ' · teren' : '');
+  const offKm = r.bounds.filter(b => b.type === 'track').reduce((a, b) => a + b.to - b.from, 0) / 1000;
+  $('sumStats').textContent = `${G.km(r.lengthM)} km · ~${G.hhmm(timeTo(r, r.lengthM))} · zakręty ${r.curv.toFixed(0)}°/km` +
+    (r.asc ? ` · ↗ ${Math.round(r.asc)} m` : '') + (offKm ? ` · teren ${offKm.toFixed(0)} km` : '');
 }
 function drawRoute() {
   layers.route.clearLayers();
   const r = state.route;
   L.polyline(r.pts, { color: '#000', weight: 8, opacity: .5 }).addTo(layers.route);
-  L.polyline(r.pts, { color: r.offroad ? '#ffcc33' : '#ff8a1f', weight: 5 }).addTo(layers.route);
+  for (const sg of r.segments) L.polyline(sg.pts, { color: sg.type === 'track' ? '#ffcc33' : '#ff8a1f', weight: 5 }).addTo(layers.route);
   // znaczniki co 50 km
   for (let m = 50000; m < r.lengthM; m += 50000) {
-    L.marker(G.pointAt(r.pts, r.cum, m), { icon: L.divIcon({ className: '', html: `<span class="km-label">${m / 1000} km</span>`, iconSize: null }) }).addTo(layers.route);
+    L.marker(G.pointAt(r.pts, r.cum, m), { icon: L.divIcon({ className: '', html: `<span class="km-label">${m / 1000} km</span>`, iconSize: null }), interactive: false }).addTo(layers.route);
   }
 }
+
+// ---------------- EDYTOR TRASY ----------------
+// Każda zmiana tworzy NOWĄ listę odcinków; poprzednią odkładamy na stos (history) — stąd „Cofnij”.
+function editRoute(segments, label) {
+  const r = state.route;
+  state.history.push({ name: r.name, segments: r.segments, source: r.source });
+  if (state.history.length > 30) state.history.shift();
+  setRoute({ name: r.name, segments, source: r.source }, null);
+  if (state.fuelRaw) renderFuel(); // stacje zostają na mapie po zmianie trasy
+  toast('✓ ' + label + ' (↶ Cofnij, jeśli źle)', 3000);
+}
+$('undoBtn').onclick = () => {
+  const prev = state.history.pop();
+  if (!prev) return toast('Nie ma czego cofnąć.');
+  setRoute(prev, null); if (state.fuelRaw) renderFuel(); toast('Cofnięto.');
+};
+
+function renderEditor() {
+  const r = state.route;
+  $('editBox').classList.toggle('hidden', !r);
+  if (!r) return;
+  $('segList').innerHTML = r.bounds.map((b, i) => `<li><span class="ico">${b.type === 'track' ? '🟡' : '🛣️'}</span>
+    <span class="grow">${esc(b.name || (b.type === 'track' ? 'teren' : 'asfalt'))}<div class="sub">km ${(b.from / 1000).toFixed(1)}–${(b.to / 1000).toFixed(1)} · ${((b.to - b.from) / 1000).toFixed(1)} km · ${b.type === 'track' ? 'teren' : 'asfalt'}</div></span>
+    ${r.bounds.length > 1 ? `<button data-segdel="${i}" aria-label="usuń odcinek">✕</button>` : ''}</li>`).join('');
+  $('undoBtn').disabled = !state.history.length;
+}
+$('segList').onclick = e => {
+  const i = e.target.dataset.segdel; if (i == null) return;
+  const segs = state.route.segments.filter((_, k) => k != i);
+  editRoute(segs, 'usunięto odcinek');
+};
+
+// Najlepsza trasa asfaltowa między punktami, wg stylu z listy „Asfalt: szybko / kręto”.
+async function roadBetween(points) {
+  const style = $('roadStyle').value;
+  const wps = points.map(p => ({ lat: p[0], lon: p[1], name: '' }));
+  const list = await getCandidates(wps, style === 'curvy' ? 'curvy' : 'fast');
+  const shortest = Math.min(...list.map(c => c.distance));
+  const ok = list.filter(c => c.distance <= shortest * state.settings.maxDetour && c.overlap <= 0.04);
+  const pool = ok.length ? ok : list;
+  pool.sort(style === 'curvy' ? (a, b) => b.curv - a.curv : (a, b) => a.duration - b.duration);
+  return pool[0].pts;
+}
+
+// Wskazywanie punktów na mapie: `n` stuknięć, potem wywołanie done(points).
+// Przy onRoute=true punkt jest "przyklejany" do trasy (zwracamy też metr trasy m).
+function startPick(n, text, done, onRoute = false) {
+  state.pick = { n, text, done, onRoute, pts: [], marks: [] };
+  $('pickText').textContent = text(0);
+  $('pickBar').classList.remove('hidden');
+  setSheet('min');
+}
+function endPick() {
+  if (!state.pick) return;
+  state.pick.marks.forEach(m => m.remove());
+  state.pick = null; $('pickBar').classList.add('hidden');
+}
+$('pickCancel').onclick = () => { endPick(); setSheet('half'); };
+async function handlePick(latlng) {
+  const pk = state.pick; if (!pk) return;
+  let p = [latlng.lat, latlng.lng], m = null;
+  if (pk.onRoute) {
+    const r = state.route, n = G.nearestOnLine(r.pts, p);
+    if (n.d > 2000) return toast('Stuknij bliżej trasy (max 2 km).');
+    m = r.cum[n.i] + n.along; p = G.pointAt(r.pts, r.cum, m);
+  }
+  pk.pts.push({ p, m });
+  pk.marks.push(L.marker(p, { icon: L.divIcon({ className: '', html: `<div class="pick-pin">${pk.pts.length}</div>`, iconSize: [22, 22] }), interactive: false }).addTo(map));
+  if (pk.pts.length < pk.n) { $('pickText').textContent = pk.text(pk.pts.length); return; }
+  const pts = pk.pts, done = pk.done;
+  endPick(); setSheet('half');
+  try { await done(pts); } catch (e) { toast('❌ ' + e.message, 5000); }
+}
+
+// --- operacje edytora ---
+$('addApproach').onclick = () => busy($('addApproach'), async () => {
+  const r = needRoute();
+  let from = null;
+  try { from = await locate(); } catch { }
+  const go = async start => {
+    const pts = await roadBetween([start, r.pts[0]]);
+    editRoute([{ type: 'road', name: 'Dojazd asfaltem', pts }, ...r.segments], 'dodano dojazd');
+  };
+  if (from) return go(from);
+  toast('Brak lokalizacji — wskaż start na mapie.', 3000);
+  startPick(1, () => 'Stuknij miejsce startu dojazdu', async ([a]) => go(a.p));
+});
+$('addReturn').onclick = () => busy($('addReturn'), async () => {
+  const r = needRoute();
+  const pts = await roadBetween([r.pts[r.pts.length - 1], r.pts[0]]);
+  editRoute([...r.segments, { type: 'road', name: 'Powrót asfaltem', pts }], 'dodano powrót do startu');
+});
+// Zjazd z trasy do punktu i z powrotem w to samo miejsce trasy.
+async function insertDetour(target, name) {
+  const r = needRoute();
+  const n = G.nearestOnLine(r.pts, target);
+  const m = r.cum[n.i] + n.along, at = G.pointAt(r.pts, r.cum, m);
+  const there = await roadBetween([at, target]);
+  const back = await roadBetween([target, at]);
+  const [before, after] = G.splitSegmentsAt(r.segments, m);
+  editRoute([...before, { type: 'road', name, pts: [...there, ...back.slice(1)] }, ...after], `dodano ${name.toLowerCase()} (km ${(m / 1000).toFixed(0)})`);
+}
+$('addFuel').onclick = () => busy($('addFuel'), async () => {
+  if (!state.fuel.length) { const f = await runFuel(); $('editInfo').innerHTML = f.summary; }
+  if (!state.fuel.length) throw new Error('Brak stacji w pobliżu trasy — zwiększ promień w Ustawieniach.');
+  setSheet('min');
+  toast('Stuknij ⛽ na mapie i wybierz „Dodaj zjazd”.', 5000);
+});
+$('addDetour').onclick = () => startPick(1, () => 'Stuknij punkt, do którego chcesz zjechać', async ([a]) => {
+  await insertDetour(a.p, 'Zjazd do punktu');
+});
+$('cutMap').onclick = () => { needRoute(); startPick(2, k => k ? 'Stuknij KONIEC odcinka na trasie' : 'Stuknij POCZĄTEK odcinka na trasie', async ([a, b]) => {
+  const [x, y] = [Math.min(a.m, b.m), Math.max(a.m, b.m)];
+  if (y - x < 200) throw new Error('Punkty są za blisko siebie.');
+  editRoute(G.sliceSegments(state.route.segments, x, y), `wycięto km ${(x / 1000).toFixed(1)}–${(y / 1000).toFixed(1)}`);
+}, true); };
+$('bypass').onclick = () => { needRoute(); startPick(2, k => k ? 'Stuknij KONIEC odcinka do ominięcia' : 'Stuknij POCZĄTEK odcinka do ominięcia', async ([a, b]) => {
+  const [x, y] = [Math.min(a.m, b.m), Math.max(a.m, b.m)];
+  const r = state.route;
+  const pa = G.pointAt(r.pts, r.cum, x), pb = G.pointAt(r.pts, r.cum, y);
+  const road = await roadBetween([pa, pb]);
+  const [before] = G.splitSegmentsAt(r.segments, x);
+  const [, after] = G.splitSegmentsAt(r.segments, y);
+  editRoute([...before, { type: 'road', name: 'Objazd asfaltem', pts: road }, ...after], `ominięto km ${(x / 1000).toFixed(1)}–${(y / 1000).toFixed(1)}`);
+}, true); };
+
+$('editWeather').onclick = () => busy($('editWeather'), async () => {
+  const w = await runWeather();
+  $('editInfo').innerHTML = w.alerts + '<details><summary>Tabela pogody</summary>' + w.table + '</details>';
+});
+$('editFuel').onclick = () => busy($('editFuel'), async () => {
+  const f = await runFuel();
+  $('editInfo').innerHTML = f.summary + `<p class="hint">${f.count} stacji na mapie (⛽). Stuknij stację → „Dodaj zjazd”. Pełna lista w zakładce Paliwo.</p>`;
+});
+$('editExport').onclick = () => $('gpxExport').click();
+
+// Przycisk „Dodaj zjazd” w okienku stacji i w tabeli (zakładka Paliwo).
+document.addEventListener('click', e => {
+  const i = e.target.dataset?.st; if (i == null) return;
+  const s = state.fuel[+i]; if (!s) return;
+  map.closePopup();
+  busy(e.target, () => insertDetour([s.lat, s.lon], `⛽ Zjazd: ${s.name}`));
+}, true);
 
 // ---------------- GPX ----------------
 $('gpxFile').onchange = async e => {
@@ -353,15 +513,13 @@ $('gpxUse').onclick = () => {
   if (!sel.length) return toast('Zaznacz co najmniej jeden ślad.');
   layers.candidates.clearLayers();
   const pts = joinTracks(sel);
-  setRoute({ name: sel.length === 1 ? sel[0].name : `${sel[0].name} (+${sel.length - 1} kolejne)`, pts, offroad: $('gpxOff').checked, source: 'GPX', full: pts });
-  $('sliceBox').classList.remove('hidden');
-  $('sliceFrom').value = 0; $('sliceTo').value = Math.ceil(state.route.lengthM / 1000);
+  setRoute({ name: sel.length === 1 ? sel[0].name : `${sel[0].name} (+${sel.length - 1} kolejne)`, pts, offroad: $('gpxOff').checked, source: 'GPX' });
 };
 $('sliceBtn').onclick = () => {
-  const r = needRoute(); const base = r.full || r.pts;
-  const a = +$('sliceFrom').value, b = +$('sliceTo').value;
+  const r = needRoute();
+  const a = +$('sliceFrom').value, b = Math.min(+$('sliceTo').value, r.lengthM / 1000);
   if (!(b > a)) return toast('„do km” musi być większe niż „od km”.');
-  setRoute({ ...r, name: `${r.name.replace(/ \(km .*\)$/, '')} (km ${a}–${b})`, pts: G.slice(base, a, b), full: base });
+  editRoute(G.sliceSegments(r.segments, a * 1000, b * 1000), `wycięto km ${a}–${b.toFixed(0)}`);
 };
 
 // ---------------- WARSTWY TET / RATS ----------------
@@ -384,7 +542,7 @@ function drawLayers() {
     const g = kindGroup(L1.kind);
     L1.tracks.forEach((t, ti) => {
       L.polyline(t.pts, { color: KIND_COLOR[L1.kind], weight: 4, opacity: .85, bubblingMouseEvents: false })
-        .on('click', e => trackPopup(L1, ti, e.latlng))
+        .on('click', e => state.pick ? handlePick(e.latlng) : trackPopup(L1, ti, e.latlng))
         .addTo(g);
     });
   }
@@ -464,10 +622,9 @@ document.addEventListener('click', async e => {
   if (act === 'from') { pts = G.slice(t.pts, kmHere, total); name += ` (od km ${kmHere.toFixed(0)})`; }
   if (act === 'rev') { pts = G.slice(t.pts, 0, kmHere).reverse(); name += ` (od km ${kmHere.toFixed(0)} wstecz)`; }
   layers.candidates.clearLayers();
-  setRoute({ name, pts, offroad: true, source: layer.kind, full: pts });
-  $('sliceBox').classList.remove('hidden');
-  $('sliceFrom').value = 0; $('sliceTo').value = Math.ceil(state.route.lengthM / 1000);
-  toast('Trasa ustawiona. Sprawdź pogodę i paliwo, potem Eksport → GPX do OsmAnd.', 5000);
+  state.history = [];
+  setRoute({ name, segments: [{ type: 'track', name: `${layer.kind}: ${t.name}`, pts }], source: layer.kind });
+  toast('Trasa ustawiona — możesz ją edytować w zakładce TET/RATS.', 4000);
 }, true);
 
 // ---------------- POGODA ----------------
@@ -478,13 +635,17 @@ function defaultDepart() {
 }
 $('depart').value = defaultDepart();
 
-$('weatherBtn').onclick = () => busy($('weatherBtn'), async () => {
+// Start: dwa pola (zakładka Pogoda i edytor) pokazują tę samą wartość.
+$('depart2').value = $('depart').value;
+$('depart').onchange = () => $('depart2').value = $('depart').value;
+$('depart2').onchange = () => $('depart').value = $('depart2').value;
+
+async function runWeather() {
   const r = needRoute();
   const t0 = new Date($('depart').value).getTime() / 1000;
   if (!t0) throw new Error('Ustaw godzinę startu.');
-  const v = speedFor(r);
   const samples = G.sampleEvery(r.pts, state.settings.weatherStepKm * 1000)
-    .map(o => ({ ...o, t: t0 + o.m / 1000 / v * 3600 }));
+    .map(o => ({ ...o, t: t0 + timeTo(r, o.m) }));
   const wx = await S.weatherAlong(samples);
   state.weather = wx;
   layers.weather.clearLayers();
@@ -504,10 +665,14 @@ $('weatherBtn').onclick = () => busy($('weatherBtn'), async () => {
   if (gusty.length) alerts.push(`<div class="alert bad">💨 Porywy ≥ 55 km/h na ${gusty.length} odcinkach.</div>`);
   if (cold.length) alerts.push(`<div class="alert warn">🥶 Temperatura ≤ 5°C — ryzyko śliskiej nawierzchni.</div>`);
   if (!alerts.length) alerts.push('<div class="alert ok">Bez opadów i silnego wiatru na całej trasie 👍</div>');
-  $('weatherOut').innerHTML = alerts.join('') + `<table><tr><th>km</th><th>godz.</th><th></th><th>°C</th><th>opad</th><th>porywy</th></tr>` +
+  const table = `<table><tr><th>km</th><th>godz.</th><th></th><th>°C</th><th>opad</th><th>porywy</th></tr>` +
     wx.map(w => `<tr><td>${(w.m / 1000).toFixed(0)}</td><td>${fmtTime(w.t, true)}</td><td class="wx-icon">${S.wmo(w.code)[0]}</td>
       <td>${w.ok ? Math.round(w.temp) : '–'}</td><td>${w.ok ? `${w.rain} mm<div class="sub">${w.prob ?? '–'}%</div>` : '–'}</td><td>${w.ok ? Math.round(w.gust) : '–'}</td></tr>`).join('') + '</table>';
-});
+  $('weatherOut').innerHTML = alerts.join('') + table;
+  return { alerts: alerts.join(''), table };
+}
+$('weatherBtn').onclick = () => busy($('weatherBtn'), runWeather);
+
 function fmtTime(t, short) {
   const d = new Date(t * 1000);
   return short ? d.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })
@@ -518,10 +683,17 @@ function fmtTime(t, short) {
 // Zasięg = (pojemność − rezerwa) / spalanie × 100.
 const rangeKm = () => (state.settings.tank - state.settings.reserve) / state.settings.consumption * 100;
 
-$('fuelBtn').onclick = () => busy($('fuelBtn'), async () => {
+async function runFuel() {
   const r = needRoute();
   const line = G.sampleEvery(r.pts, 2000).map(o => o.p);
-  const { stations, source, note } = await S.fuelAlong(line, state.settings.fuelRadius);
+  state.fuelRaw = await S.fuelAlong(line, state.settings.fuelRadius);
+  return renderFuel();
+}
+// Liczy położenie stacji względem AKTUALNEJ trasy i rysuje je (bez internetu) —
+// dzięki temu po edycji trasy nie trzeba szukać stacji od nowa.
+function renderFuel() {
+  const r = needRoute();
+  const { stations, source, note } = state.fuelRaw;
   // Serwer zwraca stacje z prostokątów — zostawiamy tylko te bliżej trasy niż zadany promień.
   const simp = G.simplify(r.pts, 20), simpCum = G.cumulative(simp);
   stations.forEach(s => { const n = G.nearestOnLine(simp, [s.lat, s.lon]); s.km = (simpCum[n.i] + n.along) / 1000; s.off = n.d; });
@@ -530,18 +702,21 @@ $('fuelBtn').onclick = () => busy($('fuelBtn'), async () => {
   const total = r.lengthM / 1000, range = rangeKm();
   const { stops, gaps } = planStops(st.map(s => s.km), total, range);
   layers.fuel.clearLayers();
-  st.forEach(s => L.marker([s.lat, s.lon], { icon: L.divIcon({ className: '', html: '<span class="fuel-pin">⛽</span>', iconSize: [20, 20] }) })
-    .bindPopup(`${esc(s.name)}<br>km ${s.km.toFixed(0)}${s.hours ? '<br>' + esc(s.hours) : ''}`).addTo(layers.fuel));
-  let html = `<div class="alert ${gaps.length ? 'bad' : 'ok'}">Zasięg z ustawień: <b>${range.toFixed(0)} km</b>. ` +
+  st.forEach((s, i) => L.marker([s.lat, s.lon], { icon: L.divIcon({ className: '', html: '<span class="fuel-pin">⛽</span>', iconSize: [20, 20] }) })
+    .bindPopup(`${esc(s.name)}<br>km ${s.km.toFixed(0)} · ${(s.off / 1000).toFixed(1)} km od trasy${s.hours ? '<br>' + esc(s.hours) : ''}
+      <div class="popbtns"><button data-st="${i}">➕ Dodaj zjazd na tę stację</button></div>`).addTo(layers.fuel));
+  const summary = `<div class="alert ${gaps.length ? 'bad' : 'ok'}">Zasięg z ustawień: <b>${range.toFixed(0)} km</b>. ` +
     (gaps.length ? `⚠️ Brak stacji na odcinkach: ${gaps.map(g => `km ${g.from.toFixed(0)}–${g.to.toFixed(0)}`).join(', ')}. Zabierz kanister albo zmień trasę.`
       : `Wystarczy ${stops.length ? `tankować na km: <b>${stops.map(k => k.toFixed(0)).join(', ')}</b>` : 'jeden bak'}.`) + '</div>';
-  html += `<table><tr><th>km</th><th>stacja</th><th>od trasy</th></tr>` + st.map(s =>
-    `<tr${stops.some(k => Math.abs(k - s.km) < 0.01) ? ' style="background:rgba(255,138,31,.15)"' : ''}><td>${s.km.toFixed(0)}</td><td>${esc(s.name)}${s.hours ? `<div class="sub">${esc(s.hours)}</div>` : ''}</td><td>${(s.off / 1000).toFixed(1)} km</td></tr>`).join('') + '</table>';
+  let html = summary + `<table><tr><th>km</th><th>stacja</th><th>od trasy</th><th></th></tr>` + st.map((s, i) =>
+    `<tr${stops.some(k => Math.abs(k - s.km) < 0.01) ? ' style="background:rgba(255,138,31,.15)"' : ''}><td>${s.km.toFixed(0)}</td><td>${esc(s.name)}${s.hours ? `<div class="sub">${esc(s.hours)}</div>` : ''}</td><td>${(s.off / 1000).toFixed(1)} km</td><td><button data-st="${i}" title="dodaj zjazd">➕</button></td></tr>`).join('') + '</table>';
   if (!st.length) html += `<p class="hint">Brak stacji do ${state.settings.fuelRadius} m od trasy (serwer zwrócił ${stations.length} w okolicy). Zwiększ promień w Ustawieniach.</p>`;
   if (note) html = `<div class="alert warn">${esc(note)}</div>` + html;
-  html += `<p class="hint">Źródło: ${esc(source)}.</p>`;
+  html += `<p class="hint">Źródło: ${esc(source)}. ➕ dodaje zjazd na stację i powrót na trasę.</p>`;
   $('fuelOut').innerHTML = html;
-});
+  return { summary, count: st.length };
+}
+$('fuelBtn').onclick = () => busy($('fuelBtn'), runFuel);
 
 // ---------------- EKSPORT ----------------
 function renderExport() {
@@ -570,7 +745,7 @@ $('gpxExport').onclick = () => busy($('gpxExport'), async () => {
 });
 $('saveBtn').onclick = () => busy($('saveBtn'), async () => {
   const r = needRoute();
-  await saveRoute({ id: Date.now(), name: r.name, pts: r.pts, offroad: r.offroad, source: r.source, saved: new Date().toISOString() });
+  await saveRoute({ id: Date.now(), name: r.name, pts: r.pts, segments: r.segments, offroad: r.offroad, source: r.source, saved: new Date().toISOString() });
   toast('Zapisano w telefonie.'); renderSaved();
 });
 async function renderSaved() {
@@ -581,7 +756,7 @@ async function renderSaved() {
     <button data-load="${r.id}">Otwórz</button><button data-rm="${r.id}">✕</button></li>`).join('') || '<li class="sub">Brak zapisanych tras.</li>';
   $('savedList').onclick = async e => {
     const l = e.target.dataset.load, d = e.target.dataset.rm;
-    if (l) { const r = list.find(x => x.id == l); layers.candidates.clearLayers(); setRoute({ ...r }); setSheet('min'); }
+    if (l) { const r = list.find(x => x.id == l); layers.candidates.clearLayers(); state.history = []; setRoute({ ...r }); setSheet('min'); }
     if (d && confirm('Usunąć tę trasę z telefonu?')) { await deleteRoute(+d); renderSaved(); }
   };
 }
@@ -623,7 +798,7 @@ $('aiReview').onclick = () => busy($('aiReview'), async () => {
   const r = needRoute(), s = state.settings;
   const summary = {
     nazwa: r.name, dlugosc_km: +(r.lengthM / 1000).toFixed(0), kretosc_st_na_km: +r.curv.toFixed(0),
-    podjazdy_m: Math.round(r.asc), teren: r.offroad, srednia_predkosc_kmh: speedFor(r), start: $('depart').value,
+    podjazdy_m: Math.round(r.asc), teren_km: +(r.bounds.filter(b => b.type === 'track').reduce((a, b) => a + b.to - b.from, 0) / 1000).toFixed(0), srednia_predkosc_kmh: Math.round(avgSpeed(r)), start: $('depart').value,
     zasieg_km: +rangeKm().toFixed(0),
     pogoda: state.weather.filter(w => w.ok).map(w => ({ km: +(w.m / 1000).toFixed(0), godz: fmtTime(w.t, true), temp: Math.round(w.temp), opad_mm: w.rain, szansa_opadu: w.prob, porywy: Math.round(w.gust), opis: S.wmo(w.code)[1] })),
     stacje_km: state.fuel.map(f => +f.km.toFixed(0)),

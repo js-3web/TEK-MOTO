@@ -112,3 +112,12 @@ body:has(#sheet.full) .leaflet-bottom { bottom: 88vh; }
 .popbtns button { background: #ff8a1f; color: #111; border: 0; border-radius: 8px; padding: 8px 10px; min-height: 38px; font-weight: 600; font-size: 14px; }
 .leaflet-popup-content { font-size: 14px; }
 .locate-btn { width: 44px; height: 44px; font-size: 22px; background: #fff; border: 0; border-radius: 4px; cursor: pointer; display: grid; place-items: center; }
+
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0; }
+.grid2 button { font-size: 15px; padding: 10px 6px; }
+hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
+ol.seg li .ico { font-size: 18px; width: 26px; text-align: center; flex-shrink: 0; }
+#pickBar { position: fixed; left: 8px; right: 8px; top: calc(84px + var(--safe-t)); z-index: 1500; background: var(--accent);
+  color: #111; font-weight: 600; border-radius: 12px; padding: 8px 8px 8px 14px; display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+#pickBar button { background: #111; color: #fff; border: 0; min-height: 36px; padding: 6px 12px; }
+.pick-pin { width: 22px; height: 22px; border-radius: 50%; background: #fff; border: 3px solid #111; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #111; }

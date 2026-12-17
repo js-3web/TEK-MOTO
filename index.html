@@ -65,6 +65,34 @@
     </div>
 
     <div class="tab" id="tab-gpx">
+      <div id="editBox" class="hidden">
+        <h4>✏️ Twoja trasa — odcinki</h4>
+        <ol id="segList" class="list seg"></ol>
+        <div class="row">
+          <label>Asfalt
+            <select id="roadStyle"><option value="fast">szybko</option><option value="curvy">kręto</option></select></label>
+          <button id="undoBtn" class="ghost">↶ Cofnij</button>
+        </div>
+        <div class="grid2">
+          <button id="addApproach">🛣️ Dojazd asfaltem</button>
+          <button id="addReturn">🏠 Powrót asfaltem</button>
+          <button id="addFuel">⛽ Zjazd na stację</button>
+          <button id="addDetour">📍 Zjazd do punktu</button>
+          <button id="cutMap">✂️ Wytnij odcinek</button>
+          <button id="bypass">↪︎ Omiń asfaltem</button>
+        </div>
+        <div class="row">
+          <label>Start <input id="depart2" type="datetime-local"></label>
+        </div>
+        <div class="grid2">
+          <button id="editWeather" class="primary">🌦️ Pogoda</button>
+          <button id="editFuel" class="primary">⛽ Stacje</button>
+        </div>
+        <div id="editInfo"></div>
+        <button id="editExport" class="primary wide">📤 GPX do OsmAnd</button>
+        <p class="hint">Na mapie: żółty = teren, pomarańczowy = asfalt. „Wytnij” i „Omiń” — stuknij dwa miejsca na trasie. „Zjazd” wraca w to samo miejsce trasy.</p>
+        <hr>
+      </div>
       <h4>Warstwy na mapie</h4>
       <ul id="layerList" class="list"></ul>
       <p class="hint">Wczytany raz plik zostaje w telefonie i jest widoczny na mapie: TET na żółto, RATS na zielono. Stuknij ślad na mapie, żeby nim jechać albo wyznaczyć do niego dojazd. Warstwy włączasz i wyłączasz przyciskiem ▤ w prawym górnym rogu mapy.</p>
@@ -156,6 +184,7 @@
     </div>
   </section>
 
+  <div id="pickBar" class="hidden"><span id="pickText"></span><button id="pickCancel">Anuluj</button></div>
   <div id="toast" role="status"></div>
 
   <script src="vendor/leaflet/leaflet.js"></script>

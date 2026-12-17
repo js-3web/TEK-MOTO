@@ -261,3 +261,64 @@ export function detourVariant(wps, rand, spread = 0.18) {
   }
   return out;
 }
+
+// ---------------- TRASA Z ODCINKÓW (edytor) ----------------
+// Trasa = lista odcinków: {type: 'track' (teren, ślad GPX) | 'road' (asfalt), name, pts}.
+// Dzięki temu można np. dołożyć dojazd asfaltem albo zjazd na stację w środku śladu.
+
+// Skleja odcinki w jedną linię. Zwraca {pts, bounds:[{type, name, from, to}]} (from/to w metrach).
+export function composeSegments(segs) {
+  const pts = [], bounds = [];
+  let m = 0;
+  for (const s of segs) {
+    if (!s.pts || s.pts.length < 2) continue;
+    let add = s.pts;
+    if (pts.length) {
+      const gap = dist(pts[pts.length - 1], add[0]);
+      if (gap < 30) add = add.slice(1); else m += gap; // drobną szczelinę pomijamy, większą liczymy jako prostą
+    }
+    const from = m;
+    for (let i = 0; i < add.length; i++) {
+      if (pts.length) m += dist(pts[pts.length - 1], add[i]);
+      pts.push(add[i]);
+    }
+    bounds.push({ type: s.type, name: s.name, from, to: m });
+  }
+  return { pts, bounds };
+}
+
+// Dzieli listę odcinków w miejscu `m` metrów od startu → [przed, po].
+export function splitSegmentsAt(segs, m) {
+  const before = [], after = [];
+  let acc = 0;
+  for (const s of segs) {
+    const L = length(s.pts);
+    if (acc + L <= m) before.push(s);
+    else if (acc >= m) after.push(s);
+    else {
+      const local = m - acc;
+      before.push({ ...s, pts: slice(s.pts, 0, local / 1000) });
+      after.push({ ...s, pts: slice(s.pts, local / 1000, L / 1000) });
+    }
+    acc += L;
+  }
+  return [before.filter(s => s.pts.length > 1), after.filter(s => s.pts.length > 1)];
+}
+
+// Wycina fragment od a do b metrów (a < b), zachowując typy odcinków.
+export function sliceSegments(segs, a, b) {
+  const [, rest] = splitSegmentsAt(segs, a);
+  const [mid] = splitSegmentsAt(rest, b - a);
+  return mid;
+}
+
+// Czas przejazdu (s) od startu do metra `m`, przy różnych prędkościach na asfalcie i w terenie.
+export function timeAt(bounds, m, vRoad, vOff) {
+  let t = 0;
+  for (const b of bounds) {
+    const v = (b.type === 'track' ? vOff : vRoad) / 3.6; // km/h → m/s
+    if (m <= b.from) break;
+    t += (Math.min(m, b.to) - b.from) / v;
+  }
+  return t;
+}
