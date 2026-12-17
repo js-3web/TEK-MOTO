@@ -12,7 +12,7 @@ import { splitToLinks } from './gmaps.js';
 import * as S from './services.js';
 import { loadSettings, saveSettings, saveRoute, listRoutes, deleteRoute, saveLayer, deleteLayer, listLayers } from './store.js';
 
-const VERSION = '0.4.0';
+const VERSION = '0.4.1';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
 
@@ -274,7 +274,7 @@ function selectCandidate(i) {
   const c = state.candidates[i];
   layers.candidates.clearLayers();
   state.candidates.forEach((o, k) => {
-    if (k !== i) L.polyline(o.pts, { color: '#8a93a0', weight: 4, opacity: .6, dashArray: '6 8' })
+    if (k !== i) L.polyline(o.pts, { color: '#8a93a0', weight: 4, opacity: .6, dashArray: '6 8', bubblingMouseEvents: false })
       .on('click', () => selectCandidate(k)).addTo(layers.candidates);
   });
   $('candidates').innerHTML = state.candidates.map((o, k) => `
@@ -286,6 +286,7 @@ function selectCandidate(i) {
     name: routeName(state.waypoints),
     pts: c.pts, offroad: false, source: c.source
   }, false);
+  toast(`Wybrano: ${c.source}, ${G.km(c.distance)} km`);
 }
 
 function routeName(wps) {
@@ -721,6 +722,7 @@ $('fuelBtn').onclick = () => busy($('fuelBtn'), runFuel);
 // ---------------- EKSPORT ----------------
 function renderExport() {
   const r = state.route;
+  $('exportWhat').innerHTML = r ? `Eksportujesz: <b>${esc(r.name)}</b>${r.source ? ` · ${esc(r.source)}` : ''} · ${G.km(r.lengthM)} km` : '';
   if (!r) { $('gmOut').innerHTML = '<p class="hint">Brak trasy.</p>'; renderSaved(); return; }
   const links = splitToLinks(r.pts, state.settings.gmSegKm, Math.min(9, state.settings.gmPerSeg));
   $('gmOut').innerHTML = (r.offroad ? '<div class="alert bad">To trasa terenowa — Google Maps nie poprowadzi po szutrach i drogach leśnych. Użyj GPX + OsmAnd.</div>' : '') +
@@ -731,9 +733,14 @@ function renderExport() {
 }
 $('gpxExport').onclick = () => busy($('gpxExport'), async () => {
   const r = needRoute();
-  const name = r.name.replace(/→/g, '-').replace(/[^\p{L}\p{N} _().-]/gu, '').replace(/\s+/g, ' ').trim() || 'trasa';
+  // Każdy eksport ma inną nazwę (wariant + data i godzina). Przy tej samej nazwie OsmAnd
+  // mógł pokazywać wcześniej zaimportowany plik zamiast nowego.
+  const d = new Date(), pad = n => String(n).padStart(2, '0');
+  const stamp = `${pad(d.getDate())}.${pad(d.getMonth() + 1)} ${pad(d.getHours())}${pad(d.getMinutes())}`;
+  const label = `${r.name}${r.source && r.source !== 'GPX' ? ' - ' + r.source : ''} ${stamp}`;
+  const name = label.replace(/→/g, '-').replace(/[^\p{L}\p{N} _.-]/gu, '').replace(/\s+/g, ' ').trim() || 'trasa';
   const fuelW = state.fuel.map(s => ({ lat: s.lat, lon: s.lon, name: '⛽ ' + s.name }));
-  const blob = new Blob([writeGpx(r.name, r.pts, fuelW)], { type: 'application/gpx+xml' });
+  const blob = new Blob([writeGpx(label, r.pts, fuelW)], { type: 'application/gpx+xml' });
   const file = new File([blob], name + '.gpx', { type: 'application/gpx+xml' });
   // Na iPhonie "Udostępnij" pozwala wysłać plik prosto do OsmAnd.
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
