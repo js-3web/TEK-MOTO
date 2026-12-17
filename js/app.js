@@ -12,7 +12,7 @@ import { splitToLinks } from './gmaps.js';
 import * as S from './services.js';
 import { loadSettings, saveSettings, saveRoute, listRoutes, deleteRoute, saveLayer, deleteLayer, listLayers } from './store.js';
 
-const VERSION = '0.4.1';
+const VERSION = '0.4.2';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
 
@@ -163,11 +163,17 @@ function showLocationHelp() {
   const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   const box = document.createElement('div');
   box.className = 'alert warn'; box.id = 'locHelp';
-  box.innerHTML = `<b>Jak włączyć lokalizację na iPhonie:</b><br>
+  const android = /Android/i.test(navigator.userAgent);
+  box.innerHTML = android ? `<b>Jak włączyć lokalizację na Androidzie:</b><br>
+    1. Ustawienia → Lokalizacja → <b>włączona</b>.<br>
+    2. Ustawienia → Aplikacje → Chrome → Uprawnienia → Lokalizacja → <b>Zezwalaj tylko podczas używania</b>.<br>
+    3. W Chrome: ikona kłódki/ustawień obok adresu → Uprawnienia → <b>Lokalizacja → Zezwalaj</b>. Potem odśwież stronę.<br>`
+  : `<b>Jak włączyć lokalizację na iPhonie:</b><br>
     1. Ustawienia → Prywatność i ochrona → Usługi lokalizacji → <b>włączone</b>.<br>
     2. Tamże, na liście: <b>Witryny Safari → Podczas używania aplikacji</b> (+ włącz „Dokładna lokalizacja”).<br>
     3. Otwórz ten adres w Safari, stuknij <b>aA</b> (lub ikonę ustawień) w pasku adresu → <b>Ustawienia witryny → Lokalizacja → Zezwalaj</b>.<br>
-    ${standalone ? '4. Jeśli w aplikacji z ekranu głównego dalej nie działa, a w Safari działa — to znany problem nowszych wersji iOS z aplikacjami webowymi. Wtedy planuj w karcie Safari albo ustaw start dotykiem mapy.' : ''}
+    ${standalone ? '4. Jeśli w aplikacji z ekranu głównego dalej nie działa, a w Safari działa — to znany problem nowszych wersji iOS z aplikacjami webowymi. Wtedy planuj w karcie Safari albo ustaw start dotykiem mapy.' : ''}`;
+  box.innerHTML += `
     <div class="row"><button id="locHelpClose" class="ghost">Zamknij</button></div>`;
   document.getElementById('locHelp')?.remove();
   $('tab-plan').prepend(box);
