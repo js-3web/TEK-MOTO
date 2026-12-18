@@ -4,6 +4,7 @@
 //   w przeglądarkę. Dane zostają w telefonie, nigdzie nie są wysyłane.
 
 const DEFAULTS = {
+  theme: 'auto',        // auto = jak w telefonie; day / night
   maxDetour: 1.6,       // trasa kręta może być max 1,6× dłuższa od najkrótszej
   variants: 10,         // ile objazdów sprawdzać w trybie "bardzo kręta"
   speedRoad: 70,        // średnia prędkość na asfalcie, km/h (z postojami)

@@ -4,13 +4,14 @@
 // Mapy i API NIE są tu zapisywane — regulamin kafelków OSM zabrania pobierania map "na zapas".
 // Po każdej zmianie plików aplikacji podbij numer wersji poniżej.
 
-const CACHE = 'tekmoto-v0.4.2';
+const CACHE = 'tekmoto-v0.5.0';
 const FILES = [
-  './', 'index.html', 'css/app.css', 'manifest.webmanifest',
+  './', 'index.html', 'css/app.css', 'css/fonts.css', 'manifest.webmanifest',
   'js/app.js', 'js/geo.js', 'js/gpx.js', 'js/gmaps.js', 'js/services.js', 'js/store.js',
   'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css',
   'vendor/leaflet/images/layers.png', 'vendor/leaflet/images/layers-2x.png',
   'vendor/leaflet/images/marker-icon.png', 'vendor/leaflet/images/marker-icon-2x.png', 'vendor/leaflet/images/marker-shadow.png',
+  'vendor/fonts/barlow-condensed-latin-500-normal.woff2', 'vendor/fonts/barlow-condensed-latin-600-normal.woff2', 'vendor/fonts/barlow-condensed-latin-700-normal.woff2', 'vendor/fonts/barlow-condensed-latin-ext-500-normal.woff2', 'vendor/fonts/barlow-condensed-latin-ext-600-normal.woff2', 'vendor/fonts/barlow-condensed-latin-ext-700-normal.woff2', 'vendor/fonts/barlow-latin-400-normal.woff2', 'vendor/fonts/barlow-latin-500-normal.woff2', 'vendor/fonts/barlow-latin-600-normal.woff2', 'vendor/fonts/barlow-latin-ext-400-normal.woff2', 'vendor/fonts/barlow-latin-ext-500-normal.woff2', 'vendor/fonts/barlow-latin-ext-600-normal.woff2',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'
 ];
 

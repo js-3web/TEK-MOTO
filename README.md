@@ -4,7 +4,7 @@ Prywatna aplikacja webowa (PWA) do planowania wyjazdów motocyklem. Działa na i
 
 **Nawigacja w trakcie jazdy odbywa się w innych aplikacjach:** OsmAnd (teren, ślady GPX, CarPlay) albo Google Maps (asfalt, CarPlay). TEK-MOTO służy do przygotowania trasy.
 
-## Co potrafi (wersja 0.4)
+## Co potrafi (wersja 0.5)
 
 | Zakładka | Funkcja |
 |---|---|
@@ -22,13 +22,21 @@ Prywatna aplikacja webowa (PWA) do planowania wyjazdów motocyklem. Działa na i
 2. Stuknij **Udostępnij → Do ekranu początkowego**.
 3. Aplikacja otwiera się teraz bez paska przeglądarki, jak zwykła aplikacja.
 
+## Wygląd (od wersji 0.5)
+
+- **Kolory:** papier mapy (#F3F5F1), grafitowa zieleń tekstu, leśna zieleń (#3E6B57) dla wybranych elementów i bursztyn „hi-vis” (#FFB000) dla głównych akcji. Na mapie asfalt jest czerwono-pomarańczowy, a teren ochrowy. Tryb nocny podmienia zmienne CSS (`[data-theme="night"]` w `css/app.css`) i przyciemnia mapę filtrem.
+- **Pismo:** Barlow i Barlow Condensed (licencja SIL OFL, pliki w `vendor/fonts/`), wzorowane na tablicach drogowych.
+- **Karta trasy:** duże liczby oraz profil trasy rysowany na `<canvas>` (`drawProfile` w `app.js`), z ikonami pogody i kreskami stacji.
+- **Ikony:** zestaw SVG zdefiniowany raz na górze `index.html` (`<symbol id="i-…">`) i wstawiany przez `<use href="#i-…">`.
+
 ## Jak to jest zbudowane (dla nauki)
 
 Aplikacja nie ma serwera. To zwykłe pliki (HTML, CSS, JavaScript), które GitHub Pages wysyła do telefonu. Cała logika działa **w przeglądarce telefonu**, a dane pochodzą z darmowych, publicznych usług (API).
 
 ```
 index.html            szkielet strony: mapa + panel z zakładkami
-css/app.css           wygląd (ciemny motyw, duże przyciski)
+css/app.css           wygląd: zmienne kolorów, motyw dzień/noc, komponenty
+css/fonts.css         kroje Barlow (lokalne pliki, działają offline)
 js/app.js             "mózg": obsługa przycisków, stan aplikacji, rysowanie na mapie
 js/geo.js             matematyka: odległości, krętość, upraszczanie linii, plan tankowania
 js/gpx.js             czytanie i zapis plików GPX (to zwykły XML)
