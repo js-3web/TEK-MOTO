@@ -12,7 +12,7 @@ import { splitToLinks } from './gmaps.js';
 import * as S from './services.js';
 import { loadSettings, saveSettings, saveRoute, listRoutes, deleteRoute, saveLayer, deleteLayer, listLayers } from './store.js';
 
-const VERSION = '0.5.0';
+const VERSION = '0.5.1';
 const $ = id => document.getElementById(id);
 // ikona z zestawu w index.html (<symbol id="i-...">)
 const ic = name => `<svg class="ic"><use href="#i-${name}"/></svg>`;
@@ -84,9 +84,82 @@ function applyTheme() {
 }
 darkQuery.addEventListener?.('change', applyTheme);
 $('grip').onclick = () => {
+  if (sheetDrag.justDragged) return;
   const c = $('sheet').className;
   setSheet(c === 'min' ? 'half' : c === 'half' ? 'full' : 'min');
 };
+
+// ---------------- PRZECIĄGANIE PANELU PALCEM ----------------
+// Panel ma 3 położenia: min (same zakładki), half (pół ekranu), full (prawie cały).
+// Ciągniesz za uchwyt albo pasek zakładek; panel jedzie za palcem, a po puszczeniu
+// "dociąga się" do najbliższego położenia. Szybki ruch (machnięcie) przeskakuje
+// od razu w stronę ruchu. Z treści panelu da się go zsunąć w dół,
+// gdy treść jest przewinięta na samą górę.
+const sheetDrag = { active: false, justDragged: false };
+function sheetSnaps() {
+  const vh = window.innerHeight, safeB = parseFloat(getComputedStyle($('sheet')).paddingBottom) || 0;
+  return { min: 108 + safeB, half: vh * 0.5, full: vh * 0.88 };
+}
+function dragStart(y) {
+  const el = $('sheet');
+  Object.assign(sheetDrag, { active: true, moved: false, y0: y, h0: el.getBoundingClientRect().height, t: performance.now(), lastY: y, v: 0 });
+}
+function dragMove(y) {
+  if (!sheetDrag.active) return false;
+  const dy = y - sheetDrag.y0;
+  if (!sheetDrag.moved && Math.abs(dy) < 6) return false; // drobne drgnięcie palca = zwykłe stuknięcie
+  const el = $('sheet'), snaps = sheetSnaps();
+  if (!sheetDrag.moved) { sheetDrag.moved = true; el.classList.add('dragging'); }
+  const now = performance.now();
+  sheetDrag.v = (y - sheetDrag.lastY) / Math.max(1, now - sheetDrag.t); // prędkość w px/ms (+ w dół)
+  sheetDrag.t = now; sheetDrag.lastY = y;
+  const h = Math.min(snaps.full + 20, Math.max(snaps.min - 20, sheetDrag.h0 - dy));
+  el.style.height = h + 'px';
+  return true;
+}
+function dragEnd() {
+  if (!sheetDrag.active) return;
+  sheetDrag.active = false;
+  if (!sheetDrag.moved) return;
+  const el = $('sheet'), snaps = sheetSnaps(), h = el.getBoundingClientRect().height;
+  const order = ['min', 'half', 'full'];
+  let target;
+  if (Math.abs(sheetDrag.v) > 0.5) {
+    // machnięcie: następne położenie w kierunku ruchu
+    const cur = order.reduce((a, k) => Math.abs(snaps[k] - h) < Math.abs(snaps[a] - h) ? k : a, 'min');
+    const i = order.indexOf(cur), dir = sheetDrag.v > 0 ? -1 : 1;
+    target = order[Math.min(2, Math.max(0, (snaps[cur] - h) * dir > 0 ? i : i + dir))];
+  } else {
+    target = order.reduce((a, k) => Math.abs(snaps[k] - h) < Math.abs(snaps[a] - h) ? k : a, 'min');
+  }
+  el.classList.remove('dragging'); el.style.height = '';
+  setSheet(target);
+  // kliknięcie, które przeglądarka wyśle po puszczeniu palca, nie ma przełączać zakładki
+  sheetDrag.justDragged = true; setTimeout(() => sheetDrag.justDragged = false, 350);
+}
+// Uchwyt i pasek zakładek: zdarzenia "pointer" (działają dla palca i myszy).
+for (const handle of [$('grip'), $('tabs')]) {
+  handle.addEventListener('pointerdown', e => { if (e.button === 0 || e.pointerType !== 'mouse') dragStart(e.clientY); });
+}
+window.addEventListener('pointermove', e => { if (dragMove(e.clientY)) e.preventDefault(); }, { passive: false });
+window.addEventListener('pointerup', dragEnd);
+window.addEventListener('pointercancel', dragEnd);
+// Kliknięcie zakładki tuż po przeciągnięciu ignorujemy.
+$('tabs').addEventListener('click', e => { if (sheetDrag.justDragged) { e.stopPropagation(); e.preventDefault(); } }, true);
+// Treść panelu: zsuwanie w dół, gdy lista jest przewinięta do góry (zdarzenia "touch", bo iPhone
+// przewija treść sam i inaczej nie dałoby się odróżnić przewijania od zsuwania).
+document.querySelectorAll('.tab').forEach(tab => {
+  let startY = null, pulling = false;
+  tab.addEventListener('touchstart', e => { startY = e.touches[0].clientY; pulling = false; }, { passive: true });
+  tab.addEventListener('touchmove', e => {
+    if (startY == null) return;
+    const y = e.touches[0].clientY;
+    if (!pulling && tab.scrollTop <= 0 && y - startY > 8) { pulling = true; dragStart(startY); }
+    if (pulling) { dragMove(y); e.preventDefault(); }
+  }, { passive: false });
+  tab.addEventListener('touchend', () => { if (pulling) dragEnd(); startY = null; pulling = false; });
+  tab.addEventListener('touchcancel', () => { if (pulling) dragEnd(); startY = null; pulling = false; });
+});
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-' + b.dataset.tab));

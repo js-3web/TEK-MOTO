@@ -280,3 +280,9 @@ a.btnlink { display: inline-flex; align-items: center; gap: 6px; background: var
 a.btnlink .ic { width: 17px; height: 17px; }
 /* warstwa SVG z aktywną trasą nie może zasłaniać kliknięć w ślady narysowane na canvasie pod nią */
 .leaflet-overlay-pane > svg { pointer-events: none; }
+
+/* przeciąganie panelu: bez animacji, żeby panel szedł równo za palcem */
+#sheet.dragging { transition: none; }
+#grip, #tabs { touch-action: pan-x; } /* pionowy ruch obsługuje aplikacja, poziomy przewija zakładki */
+#grip { touch-action: none; cursor: grab; padding: 10px 0 8px; }
+#grip span { width: 44px; height: 5px; }
