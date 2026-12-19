@@ -126,7 +126,7 @@
           <button id="editFuel" class="secondary"><svg class="ic"><use href="#i-fuel"/></svg>Stacje</button>
         </div>
         <div id="editInfo"></div>
-        <button id="editExport" class="primary wide"><svg class="ic"><use href="#i-export"/></svg>Wyślij GPX do OsmAnd</button>
+        <button id="editExport" class="primary wide"><svg class="ic"><use href="#i-export"/></svg>Dalej: wyślij do OsmAnd</button>
         <details class="howto"><summary>Jak edytować trasę?</summary>
           <p>Ochra na mapie to teren, czerwień to asfalt. „Wytnij” i „Omiń” — stuknij dwa miejsca na trasie. „Zjazd” prowadzi do stacji lub punktu i wraca w to samo miejsce trasy. Każdą zmianę możesz cofnąć.</p>
         </details>
@@ -180,8 +180,15 @@
     <div class="tab" id="tab-export">
       <div id="exportWhat" class="callout"></div>
       <div class="section-head"><h3>OsmAnd</h3></div>
+      <div id="exportCheck"></div>
       <button id="gpxExport" class="primary wide"><svg class="ic"><use href="#i-export"/></svg>Udostępnij lub pobierz GPX</button>
-      <p class="hint">W OsmAnd otwórz plik, potem Nawigacja → Śledź ślad.</p>
+      <button id="gpxExportParts" class="secondary wide hidden"><svg class="ic"><use href="#i-export"/></svg>Wyślij w częściach: dojazd, teren, powrót</button>
+      <details class="howto" open><summary>Ustawienia w OsmAnd, żeby trzymał się trasy</summary>
+        <p>1. Nawigacja → Ustawienia → <b>Śledź ślad</b> i wybierz plik.<br>
+        2. <b>„Dopasuj do dróg”: nie zatwierdzaj</b> (nie stukaj „Zastosuj”). Ta funkcja przypina każdy punkt do najbliższej drogi w promieniu 50 m — na szutrach i przy drogach równoległych robi z tego pętle i nawroty.<br>
+        3. <b>„Nawiguj do”: początek śladu</b> — przy pętlach „najbliższy punkt” potrafi wskoczyć na koniec trasy.<br>
+        4. Typ nawigacji dla pierwszego i ostatniego odcinka: <b>linia prosta</b>, jeśli startujesz z trasy.</p>
+      </details>
       <div class="section-head"><h3>Google Maps (asfalt)</h3></div>
       <div id="gmOut"></div>
       <div class="section-head"><h3>Zapisane w telefonie</h3>

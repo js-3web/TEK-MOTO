@@ -322,3 +322,68 @@ export function timeAt(bounds, m, vRoad, vOff) {
   }
   return t;
 }
+
+// ---------------- CZYSZCZENIE ŁĄCZEŃ ODCINKÓW ----------------
+// Silnik tras kończy dojazd na NAJBLIŻSZEJ DRODZE, a nie dokładnie na początku śladu TET.
+// Wtedy na łączeniu powstaje "wąs": trasa jedzie kawałek za daleko i wraca tą samą drogą
+// albo przeskakuje prostą kreską. W nawigacji wygląda to jak dziwna pętla lub nawrót.
+// joinSpur szuka na styku odcinków a→b takiego wycieczkowego kawałka (łącznie do `maxLen` m),
+// który wraca w to samo miejsce (≤ `tol` m), i go wycina.
+export function joinSpur(a, b, maxLen = 4000, tol = 30) {
+  const tailLen = [0]; // tailLen[k] = długość a od punktu (a.length-1-k) do końca
+  for (let k = 1; k < a.length; k++) {
+    const L = tailLen[k - 1] + dist(a[a.length - k], a[a.length - 1 - k]);
+    if (L > maxLen) break; tailLen.push(L);
+  }
+  const headLen = [0];
+  for (let k = 1; k < b.length; k++) {
+    const L = headLen[k - 1] + dist(b[k - 1], b[k]);
+    if (L > maxLen) break; headLen.push(L);
+  }
+  const gap = dist(a[a.length - 1], b[0]);
+  let best = null;
+  for (let ka = 0; ka < tailLen.length; ka++) {
+    const i = a.length - 1 - ka;
+    for (let j = 0; j < headLen.length; j++) {
+      const removed = tailLen[ka] + headLen[j] + gap;
+      if (removed < 40 || removed > maxLen) continue;
+      if (dist(a[i], b[j]) > tol) continue;
+      if (!best || removed > best.removed) best = { i, j, removed };
+    }
+  }
+  if (!best) return { a, b, removed: 0 };
+  return { a: a.slice(0, best.i + 1), b: b.slice(best.j), removed: best.removed };
+}
+
+// Czyści wszystkie łączenia. Odcinków "zjazd" (do stacji/punktu i z powrotem) nie ruszamy:
+// tam jazda tam i z powrotem jest celowa.
+export function cleanJoins(segs, maxLen = 4000) {
+  const out = segs.map(s => ({ ...s, pts: s.pts.slice() }));
+  let total = 0;
+  const isDetour = s => /^zjazd/i.test(s.name || '');
+  for (let k = 1; k < out.length; k++) {
+    const A = out[k - 1], B = out[k];
+    if (isDetour(A) || isDetour(B) || A.pts.length < 2 || B.pts.length < 2) continue;
+    const r = joinSpur(A.pts, B.pts, maxLen);
+    if (r.removed && r.a.length > 1 && r.b.length > 1) { A.pts = r.a; B.pts = r.b; total += r.removed; }
+  }
+  return { segs: out, removed: total };
+}
+
+// Gdzie trasa przejeżdża drugi raz po tym samym miejscu (np. dojazd i powrót tą samą drogą).
+// Zwraca listę zakresów km drugiego przejazdu, scalonych, dłuższych niż `minKm`.
+export function repeatedStretches(pts, minKm = 0.5) {
+  const s = sampleEvery(pts, 100);
+  const cell = p => `${Math.round(p[0] * 900)}:${Math.round(p[1] * 600)}`;
+  const seen = new Map(), hits = [];
+  for (const { p, m } of s) {
+    const c = cell(p), first = seen.get(c);
+    if (first != null && m - first > 1500) hits.push(m); else if (first == null) seen.set(c, m);
+  }
+  const out = [];
+  for (const m of hits) {
+    const last = out[out.length - 1];
+    if (last && m - last.to <= 300) last.to = m; else out.push({ from: m, to: m });
+  }
+  return out.filter(r => (r.to - r.from) / 1000 >= minKm).map(r => ({ fromKm: r.from / 1000, toKm: r.to / 1000 }));
+}

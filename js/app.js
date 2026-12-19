@@ -12,7 +12,7 @@ import { splitToLinks } from './gmaps.js';
 import * as S from './services.js';
 import { loadSettings, saveSettings, saveRoute, listRoutes, deleteRoute, saveLayer, deleteLayer, listLayers } from './store.js';
 
-const VERSION = '0.5.1';
+const VERSION = '0.6.0';
 const $ = id => document.getElementById(id);
 // ikona z zestawu w index.html (<symbol id="i-...">)
 const ic = name => `<svg class="ic"><use href="#i-${name}"/></svg>`;
@@ -413,6 +413,10 @@ function setRoute(route, fit = true) {
     .map(sg => ({ ...sg, pts: sg.pts.filter(p => isFinite(p[0]) && isFinite(p[1])) }))
     .filter(sg => sg.pts.length > 1);
   if (!route.segments.length) throw new Error('Trasa jest pusta.');
+  // usuwamy "wąsy" (nawroty) na styku dojazdu/powrotu z terenem — w OsmAnd wyglądały jak dziwne pętle
+  const cleaned = G.cleanJoins(route.segments);
+  route.segments = cleaned.segs;
+  if (cleaned.removed > 30) toast(`Usunięto nawroty na łączeniach odcinków (${Math.round(cleaned.removed)} m).`, 3500);
   const c = G.composeSegments(route.segments);
   route.pts = c.pts; route.bounds = c.bounds;
   route.offroad = route.segments.some(sg => sg.type === 'track');
@@ -675,7 +679,8 @@ $('editFuel').onclick = () => busy($('editFuel'), async () => {
   const f = await runFuel();
   $('editInfo').innerHTML = f.summary + `<p class="hint">${f.count} stacji na mapie (⛽). Stuknij stację → „Dodaj zjazd”. Pełna lista w zakładce Paliwo.</p>`;
 });
-$('editExport').onclick = () => $('gpxExport').click();
+// „Do OsmAnd” w edytorze otwiera zakładkę Eksport: tam jest kontrola trasy i eksport w częściach.
+$('editExport').onclick = () => document.querySelector('#tabs [data-tab=export]').click();
 
 // Przycisk „Dodaj zjazd” w okienku stacji i w tabeli (zakładka Paliwo).
 document.addEventListener('click', e => {
@@ -939,6 +944,12 @@ $('fuelBtn').onclick = () => busy($('fuelBtn'), runFuel);
 function renderExport() {
   const r = state.route;
   $('exportWhat').innerHTML = r ? `Eksportujesz: <b>${esc(r.name)}</b>, ${G.km(r.lengthM)} km${r.source ? ` (${esc(r.source)})` : ''}` : '';
+  const rep = r ? G.repeatedStretches(r.pts) : [];
+  $('exportCheck').innerHTML = !r ? '' : rep.length
+    ? `<div class="alert warn">Trasa przejeżdża drugi raz tą samą drogą: ${rep.map(x => `km ${x.fromKm.toFixed(0)}–${x.toKm.toFixed(0)}`).join(', ')}.
+       W takich miejscach OsmAnd może „przeskoczyć” na drugi przejazd i pokazać nawrót. Bezpieczniej wysłać trasę <b>w częściach</b> i jechać plik po pliku.</div>`
+    : '<div class="alert ok">Trasa nie przejeżdża dwa razy tą samą drogą — jeden plik wystarczy.</div>';
+  $('gpxExportParts').classList.toggle('hidden', !r || r.segments.length < 2);
   if (!r) { $('gmOut').innerHTML = '<p class="hint">Brak trasy.</p>'; renderSaved(); return; }
   const links = splitToLinks(r.pts, state.settings.gmSegKm, Math.min(9, state.settings.gmPerSeg));
   $('gmOut').innerHTML = (r.offroad ? '<div class="alert bad">Trasa ma odcinki terenowe — Google Maps nie poprowadzi po szutrach i drogach leśnych. Do terenu użyj GPX i OsmAnd.</div>' : '') +
@@ -947,24 +958,49 @@ function renderExport() {
     '<p class="hint">Google układa drogę między punktami po swojemu — przed jazdą porównaj z mapą tutaj.</p>';
   renderSaved();
 }
-$('gpxExport').onclick = () => busy($('gpxExport'), async () => {
-  const r = needRoute();
-  // Każdy eksport ma inną nazwę (wariant + data i godzina). Przy tej samej nazwie OsmAnd
-  // mógł pokazywać wcześniej zaimportowany plik zamiast nowego.
+// Nazwa pliku: trasa + wariant + data i godzina. Przy tej samej nazwie OsmAnd
+// mógł pokazywać wcześniej zaimportowany plik zamiast nowego.
+function exportLabel(r, suffix = '') {
   const d = new Date(), pad = n => String(n).padStart(2, '0');
   const stamp = `${pad(d.getDate())}.${pad(d.getMonth() + 1)} ${pad(d.getHours())}${pad(d.getMinutes())}`;
-  const label = `${r.name}${r.source && r.source !== 'GPX' ? ' - ' + r.source : ''} ${stamp}`;
-  const name = label.replace(/→/g, '-').replace(/[^\p{L}\p{N} _.-]/gu, '').replace(/\s+/g, ' ').trim() || 'trasa';
-  const fuelW = state.fuel.map(s => ({ lat: s.lat, lon: s.lon, name: '⛽ ' + s.name }));
-  const blob = new Blob([writeGpx(label, r.pts, fuelW)], { type: 'application/gpx+xml' });
-  const file = new File([blob], name + '.gpx', { type: 'application/gpx+xml' });
-  // Na iPhonie "Udostępnij" pozwala wysłać plik prosto do OsmAnd.
-  if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    try { await navigator.share({ files: [file], title: r.name }); return; }
+  return `${suffix ? suffix + ' - ' : ''}${r.name}${r.source && r.source !== 'GPX' ? ' - ' + r.source : ''} ${stamp}`;
+}
+const fileName = label => (label.replace(/→/g, '-').replace(/[^\p{L}\p{N} _.-]/gu, '').replace(/\s+/g, ' ').trim() || 'trasa') + '.gpx';
+async function shareFiles(files, title) {
+  // Na iPhonie "Udostępnij" pozwala wysłać pliki prosto do OsmAnd; gdzie się nie da — pobieramy.
+  if (navigator.canShare && navigator.canShare({ files })) {
+    try { await navigator.share({ files, title }); return; }
     catch (e) { if (e.name === 'AbortError') return; }
   }
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  for (const f of files) {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    await new Promise(r => setTimeout(r, 400));
+  }
+}
+const gpxFile = (label, pts, wpts = []) => new File([writeGpx(label, pts, wpts)], fileName(label), { type: 'application/gpx+xml' });
+const fuelWpts = () => state.fuel.map(s => ({ lat: s.lat, lon: s.lon, name: 'Stacja: ' + s.name }));
+
+$('gpxExport').onclick = () => busy($('gpxExport'), async () => {
+  const r = needRoute(), label = exportLabel(r);
+  await shareFiles([gpxFile(label, r.pts, fuelWpts())], r.name);
+});
+// W częściach: dojazd (asfalt przed pierwszym terenem), środek (teren + zjazdy), powrót (asfalt po terenie).
+// Każda część to osobny plik, więc żaden nie przejeżdża dwa razy tej samej drogi.
+$('gpxExportParts').onclick = () => busy($('gpxExportParts'), async () => {
+  const r = needRoute(), segs = r.segments;
+  const firstT = segs.findIndex(s => s.type === 'track');
+  const lastT = segs.length - 1 - [...segs].reverse().findIndex(s => s.type === 'track');
+  let groups;
+  if (firstT < 0) groups = segs.map((s, i) => ({ name: `${i + 1} ${s.name || 'odcinek'}`, segs: [s] }));
+  else groups = [
+    { name: '1 dojazd', segs: segs.slice(0, firstT) },
+    { name: '2 teren', segs: segs.slice(firstT, lastT + 1) },
+    { name: '3 powrót', segs: segs.slice(lastT + 1) },
+  ].filter(g => g.segs.length);
+  const files = groups.map(g => gpxFile(exportLabel(r, g.name), G.composeSegments(g.segs).pts, g.name.includes('teren') ? fuelWpts() : []));
+  await shareFiles(files, r.name);
+  toast(`Wysłano ${files.length} pliki. W OsmAnd jedź po kolei: ${groups.map(g => g.name.slice(2)).join(', ')}.`, 5000);
 });
 $('saveBtn').onclick = () => busy($('saveBtn'), async () => {
   const r = needRoute();

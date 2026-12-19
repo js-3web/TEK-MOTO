@@ -115,3 +115,33 @@ test('edytor: sklejanie, dzielenie i wycinanie odcinków', () => {
   const t = G.timeAt(c.bounds, c.bounds[1].to, 70, 35);
   assert.ok(Math.abs(t - (L1 / (70 / 3.6) + L2 / (35 / 3.6))) < 1);
 });
+
+test('łączenia: wycięcie "wąsa" (dojazd za daleko i powrót tą samą drogą)', () => {
+  // dojazd jedzie na wschód do 22.10, a ślad TET zaczyna się na 22.09 i... najpierw wraca na zachód do 22.09? nie —
+  // tu: dojazd kończy 700 m ZA początkiem śladu, a ślad zaczyna się w punkcie, przez który dojazd już przejechał.
+  const road = Array.from({ length: 21 }, (_, i) => [51, 22 + i * 0.005]);         // 22.000 → 22.100
+  const track = [[51, 22.09], [51.01, 22.09], [51.02, 22.09], [51.03, 22.09]];        // start na 22.09, potem na północ
+  const r = G.joinSpur(road, track);
+  assert.ok(r.removed > 600 && r.removed < 1600, `wycięto ${r.removed}`);
+  assert.ok(G.dist(r.a[r.a.length - 1], r.b[0]) < 40, 'koniec dojazdu = początek śladu');
+  // wąs "tam i z powrotem" po tej samej drodze
+  const out = Array.from({ length: 11 }, (_, i) => [51, 22 + i * 0.005]);            // do 22.05
+  const back = [[51, 22.05], [51, 22.045], [51, 22.04], [51, 22.035], [51, 22.03], [51.01, 22.03], [51.02, 22.03]];
+  const r2 = G.joinSpur(out, back);
+  assert.ok(G.dist(r2.a[r2.a.length - 1], [51, 22.03]) < 40, 'nawrót usunięty');
+  // brak wąsa — nic nie zmieniamy
+  const r3 = G.joinSpur([[51, 22], [51, 22.01]], [[51, 22.01], [51.01, 22.01]]);
+  assert.equal(r3.removed, 0);
+});
+
+test('łączenia: zjazdów na stację nie ruszamy; powtórzone odcinki są wykrywane', () => {
+  const t1 = { type: 'track', name: 'TET', pts: [[51, 22], [51, 22.05]] };
+  const det = { type: 'road', name: 'Zjazd na stację: Orlen', pts: [[51, 22.05], [51.003, 22.05], [51, 22.05]] };
+  const t2 = { type: 'track', name: 'TET', pts: [[51, 22.05], [51, 22.1]] };
+  const c = G.cleanJoins([t1, det, t2]);
+  assert.equal(c.removed, 0);
+  const there = Array.from({ length: 60 }, (_, i) => [51 + i * 0.001, 22]);
+  const loop = [...there, [51.06, 22.01], [51.07, 22.02], ...there.slice().reverse()];
+  const rep = G.repeatedStretches(loop);
+  assert.ok(rep.length >= 1 && rep[0].toKm - rep[0].fromKm > 4, JSON.stringify(rep));
+});
