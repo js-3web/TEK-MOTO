@@ -6,7 +6,7 @@
 // Z nich liczymy dla każdej kratki dwie liczby 0–1: przyrodę (nat) i rzeźbę terenu (rel).
 // Potem losujemy setki możliwych przebiegów, oceniamy je na tej mapie (to trwa ułamek sekundy)
 // i dopiero kilka najlepszych wysyłamy do serwera tras.
-import { sampleEvery, bendiness, dist, length, loopPoints, sidePoint } from './geo.js';
+import { sampleEvery, dist, length, loopPoints, sidePoint } from './geo.js';
 
 const E = 20037508.34;
 const mx = lon => lon / 180 * E, my = lat => Math.log(Math.tan((90 + lat) * Math.PI / 360)) / Math.PI * E;
@@ -110,18 +110,19 @@ export async function loadField([[s, w], [n, e]], get = fetch) {
 }
 
 // ---------- ocena gotowej trasy ----------
-// Wagi: krajobraz 36%, pagórki 22%, zakręty 24%, spokojne drogi 18%. Zmień je, jeśli masz inny gust.
-export const WEIGHTS = { nat: 0.36, rel: 0.22, bends: 0.24, quiet: 0.18 };
+// Ocena widoków: krajobraz 47%, pagórki 29%, spokojne drogi 24%. Zmień wagi, jeśli masz inny gust.
+// Zakręty celowo liczymy osobno (geo.js → bendiness), bo to drugie, niezależne kryterium.
+export const WEIGHTS = { nat: 0.47, rel: 0.29, quiet: 0.24 };
 // roads = {nat, reg}: udział dróg krajowych i wojewódzkich (0–1); wojewódzkie przeszkadzają mniej
-export function beauty(pts, F, roads = null, curv = bendiness(pts)) {
+export function beauty(pts, F, roads = null) {
   const { nat: dk = 0, reg: dw = 0 } = roads || {}, main = dk + 0.35 * dw;
   const s = sampleEvery(pts, 250), look = []; let nat = 0, rel = 0, forest = 0, water = 0, urban = 0;
   for (const { p } of s) {
     const i = idx(F, p); look.push(looks(F, i)); if (i < 0) { nat += 0.2; continue; }
     nat += F.nat[i]; rel += F.rel[i]; forest += F.forest[i]; water += F.water[i] > 0.3; urban += F.urban[i] > 0.35;
   }
-  const n = s.length, W = WEIGHTS, bends = Math.min(1, curv / 60);
-  const sum = W.nat * nat / n + W.rel * rel / n + W.bends * bends + W.quiet * (1 - main), max = F.hasEle ? 1 : 1 - W.rel;
+  const n = s.length, W = WEIGHTS;
+  const sum = W.nat * nat / n + W.rel * rel / n + W.quiet * (1 - main), max = F.hasEle ? 1 : 1 - W.rel;
   // najładniejszy odcinek: okno 15 km o najwyższej średniej
   const k = Math.min(n, 60); let run = look.slice(0, k).reduce((a, b) => a + b, 0), best = run, at = 0;
   for (let i = k; i < n; i++) { run += look[i] - look[i - k]; if (run > best) { best = run; at = i - k + 1; } }
@@ -138,6 +139,19 @@ export function mainShare(legs) {
     else if (refs.some(r => /^(DW\s?)?\d{3}$/.test(r))) reg += st.distance;
   }
   return all ? { nat: nat / all, reg: reg / all } : { nat: 0, reg: 0 };
+}
+
+// ---------- kolejność propozycji ----------
+// pref 'very':   najpierw krętość; trasy różniące się o mniej niż 10% najlepszej uznajemy za tak samo
+//                kręte i wtedy wygrywa ładniejsza.
+// pref 'scenic': odwrotnie — najpierw widoki (przedziały co 5 punktów), potem krętość.
+// Trasy z wadą (za długie, z nawrotami) zawsze lądują na końcu.
+export function rank(list, pref) {
+  const good = list.filter(c => !c.bad), pool = good.length ? good : list;
+  const maxC = Math.max(...pool.map(c => c.curv), 1), maxB = Math.max(...pool.map(c => c.beauty?.score ?? 0));
+  const tier = c => pref === 'scenic' && c.beauty ? Math.floor((maxB - c.beauty.score) / 5) : Math.floor((1 - c.curv / maxC) * 10 + 1e-9);
+  const second = c => pref === 'scenic' && c.beauty ? c.curv : c.beauty?.score ?? c.curv;
+  return list.sort((a, b) => (!!a.bad - !!b.bad) || (tier(a) - tier(b)) || (second(b) - second(a)));
 }
 
 // ---------- szukanie przebiegu ----------

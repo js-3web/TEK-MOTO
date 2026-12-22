@@ -62,3 +62,10 @@ test('brak wysokości: ocena działa dalej; brak mapy terenu: błąd', async () 
   assert.equal(f2.hasEle, false); const b = C.beauty([[50.95, 22.3], [51.05, 22.3]], f2); assert.ok(b.score > 0 && b.score <= 100); assert.equal(b.hills, null);
   await assert.rejects(C.loadField([[50.9, 22.2], [51.1, 22.6]], () => Promise.reject(new TypeError('x'))));
 });
+
+test('kolejność: główne kryterium, przy podobnym wyniku drugie, wady na końcu', () => {
+  const c = (n, curv, score, bad) => ({ n, curv, beauty: { score }, bad }), l = () => [c('a', 50, 40), c('b', 47, 70), c('c', 30, 74), c('d', 90, 90, true), c('e', 31, 73)];
+  assert.deepEqual(C.rank(l(), 'very').map(x => x.n), ['b', 'a', 'e', 'c', 'd']);   // a i b podobnie kręte, b ładniejsza
+  assert.deepEqual(C.rank(l(), 'scenic').map(x => x.n), ['b', 'e', 'c', 'a', 'd']); // b, e, c w jednym przedziale widoków, b najbardziej kręta
+  assert.deepEqual(C.rank([{ n: 1, curv: 10 }, { n: 2, curv: 20 }], 'very').map(x => x.n), [2, 1]);
+});

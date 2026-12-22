@@ -106,6 +106,17 @@
       </div>
       <ol id="wpList" class="list wp"></ol>
       <label class="toggle"><input type="checkbox" id="tapAdd" checked> Dodawaj punkty stuknięciem mapy</label>
+      <div class="seg-control" id="modeBox" role="radiogroup" aria-label="Rodzaj trasy">
+        <select id="mode" class="visually-hidden" tabindex="-1" aria-hidden="true">
+          <option value="fast">Szybka</option>
+          <option value="curvy">Kręta</option>
+          <option value="very" selected>Najpierw zakręty</option>
+          <option value="scenic">Najpierw widoki</option>
+        </select>
+        <button data-mode="fast" role="radio">Szybka</button>
+        <button data-mode="very" role="radio" class="on">Kręta</button>
+        <button data-mode="scenic" role="radio">Widokowa</button>
+      </div>
       <div id="loopBox" class="hidden">
         <p class="hint">Start to pierwszy punkt z listy. Gdy lista jest pusta, startujesz z miejsca, w którym jesteś.</p>
         <div class="pair">
@@ -114,24 +125,13 @@
         </div>
         <button id="loopGen" class="primary wide"><svg class="ic"><use href="#i-loop"/></svg>Zaproponuj 3 pętle</button>
       </div>
-      <div class="seg-control" id="modeBox" role="radiogroup" aria-label="Rodzaj trasy">
-        <select id="mode" class="visually-hidden" tabindex="-1" aria-hidden="true">
-          <option value="fast">Szybka</option>
-          <option value="curvy">Kręta</option>
-          <option value="very">Najbardziej kręta</option>
-          <option value="scenic" selected>Najładniejsza</option>
-        </select>
-        <button data-mode="fast" role="radio">Szybka</button>
-        <button data-mode="very" role="radio">Kręta</button>
-        <button data-mode="scenic" role="radio" class="on">Najładniejsza</button>
-      </div>
       <button id="routeBtn" class="primary wide">Wyznacz trasę</button>
       <ul id="candidates" class="list cards"></ul>
       <div class="surfBox hidden"><button class="secondary wide surfBtn"><svg class="ic"><use href="#i-ground"/></svg>Sprawdź nawierzchnię</button><div class="surfOut"></div></div>
       <p id="dragHint" class="hint hidden">Chcesz jechać inną drogą? Przytrzymaj linię trasy na mapie i przeciągnij ją w to miejsce. Myszą wystarczy złapać i pociągnąć.</p>
-      <details class="howto"><summary>Skąd wiadomo, co jest ładne?</summary>
-        <p>Aplikacja czyta mapę pokrycia terenu i wysokości. Najwyżej ocenia lasy przeplatane łąkami, okolice wody i pagórki. Odejmuje za zabudowę i główne drogi, dodaje za zakręty. Sprawdza setki przebiegów i pokazuje najlepsze, z oceną od 0 do 100.</p>
-        <p>To ocena krajobrazu, a nie zdjęć z drogi: nie wie o ekranach akustycznych, stanie asfaltu ani o tym, czy las zasłania widok. „Kręta” patrzy tylko na zakręty.</p>
+      <details class="howto"><summary>Czym różni się kręta od widokowej?</summary>
+        <p><b>Kręta:</b> najpierw liczą się zakręty. Gdy trasy są podobnie kręte (różnica do 10%), wygrywa ładniejsza. <b>Widokowa:</b> najpierw widoki, a przy podobnych wygrywa bardziej kręta.</p>
+        <p>Widoki aplikacja ocenia od 0 do 100 z mapy terenu i wysokości: lasy przeplatane łąkami, woda i pagórki podnoszą ocenę, zabudowa i główne drogi obniżają. Nie wie o stanie asfaltu ani o tym, czy las zasłania panoramę.</p>
       </details>
     </div>
 
@@ -149,7 +149,7 @@
           <button id="bypass" class="tile"><svg class="ic"><use href="#i-bypass"/></svg>Omiń asfaltem</button>
         </div>
         <label class="inline">Odcinki asfaltowe
-          <select id="roadStyle"><option value="fast">najszybsze</option><option value="curvy">kręte</option><option value="scenic">najładniejsze</option></select></label>
+          <select id="roadStyle"><option value="fast">najszybsze</option><option value="curvy">kręte</option><option value="scenic">widokowe</option></select></label>
         <label class="inline">Start <input id="depart2" type="datetime-local"></label>
         <div class="pair">
           <button id="editWeather" class="secondary"><svg class="ic"><use href="#i-weather"/></svg>Pogoda</button>
@@ -292,7 +292,7 @@
       <p id="rangeInfo" class="callout"></p>
       <div class="section-head"><h3>Planowanie</h3></div>
       <div class="grid">
-        <label>Kręta i ładna: maks. × najkrótszej<input id="s-maxDetour" type="number" step="0.1" min="1"></label>
+        <label>Kręta i widokowa: maks. × najkrótszej<input id="s-maxDetour" type="number" step="0.1" min="1"></label>
         <label>Ile dróg sprawdzać<input id="s-variants" type="number" min="3" max="20"></label>
         <label>Pogoda co (km)<input id="s-weatherStepKm" type="number"></label>
         <label>Odcinek Google (km)<input id="s-gmSegKm" type="number"></label>

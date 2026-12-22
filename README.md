@@ -4,11 +4,11 @@ Prywatna aplikacja webowa (PWA) do planowania wyjazdów motocyklem. Działa na i
 
 **Nawigacja w trakcie jazdy odbywa się w innych aplikacjach:** OsmAnd (teren, ślady GPX, CarPlay) albo Google Maps (asfalt, CarPlay). TEK-MOTO służy do przygotowania trasy.
 
-## Co potrafi (wersja 0.8)
+## Co potrafi (wersja 0.9)
 
 | Zakładka | Funkcja |
 |---|---|
-| Plan | **Trasa do celu** (szybka, kręta, **najładniejsza**: lasy, woda, pagórki, mało zabudowy i głównych dróg) albo **losowa pętla** o zadanej długości i kierunku. Linię trasy można przytrzymać i przeciągnąć na inną drogę. Sprawdzanie nawierzchni i możliwych zakazów wjazdu |
+| Plan | **Trasa do celu** (szybka; **kręta**: najpierw zakręty, potem widoki; **widokowa**: najpierw widoki, potem zakręty) albo **losowa pętla** o zadanej długości i kierunku. Linię trasy można przytrzymać i przeciągnąć na inną drogę. Sprawdzanie nawierzchni i możliwych zakazów wjazdu |
 | Teren | Ślady TET i RATS zapisane w telefonie, edytor odcinków: dojazd, powrót inną drogą, zjazd na stację, wycinanie, omijanie asfaltem, cofanie |
 | Termin | Pogoda na godzinę przejazdu, podpowiedź najlepszego dnia i godziny wyjazdu, zachód słońca, podział na dni z noclegami |
 | Po drodze | Stacje i plan tankowania, jedzenie, widoki, atrakcje, odpoczynek, kempingi, serwisy moto |
@@ -64,7 +64,7 @@ punkty → `services.js` pyta OSRM i BRouter → kilka wariantów → `geo.js` l
 
 **Jak działa edytor:** `geo.js → composeSegments / splitSegmentsAt / sliceSegments` operują na liście odcinków `{type, name, pts}`. Każda edycja w `app.js → editRoute` tworzy nową listę, a poprzednią odkłada na stos `state.history`. Na tym polega „Cofnij”. Czas przejazdu liczy `timeAt` osobno dla asfaltu i terenu.
 
-**Jak działa „Najładniejsza":** `scenery.js → loadField` pobiera mapę pokrycia terenu (CORINE) i wysokości, a `buildField` liczy dla każdej kratki przyrodę i rzeźbę. `scenicLines` ocenia 500 losowych przebiegów, najlepsze trafiają do OSRM, a `mutate` ulepsza zwycięzcę. Wagi oceny są w `WEIGHTS` — **ćwiczenie 3:** zwiększ `rel` (pagórki) kosztem `bends` i porównaj propozycje.
+**Jak działa „Kręta” i „Widokowa”:** `scenery.js → loadField` pobiera mapę pokrycia terenu (CORINE) i wysokości, a `buildField` liczy dla każdej kratki przyrodę i rzeźbę. `scenicLines` ocenia 500 losowych przebiegów, najlepsze trafiają do OSRM, a `mutate` ulepsza zwycięzcę. Wagi oceny są w `WEIGHTS` — **ćwiczenie 3:** zwiększ `rel` (pagórki) kosztem `quiet` i porównaj propozycje. O kolejności decyduje `rank`: najpierw główne kryterium w przedziałach, w środku przedziału drugie.
 
 **Jak działa przeciąganie trasy:** `app.js → lineDrag` łapie palec (przytrzymanie 0,3 s) lub mysz, a `dragRoute` przelicza tylko okolicę złapanego miejsca (`geo.js → dragWindow`). Reszta trasy zostaje bez zmian.
 

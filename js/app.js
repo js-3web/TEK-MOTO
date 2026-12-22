@@ -16,7 +16,7 @@ import * as C from './scenery.js';
 import { initLibrary } from './library.js';
 import { loadSettings, saveSettings, saveLayer, deleteLayer, listLayers } from './store.js';
 
-const VERSION = '0.8.2';
+const VERSION = '0.9.0';
 const $ = id => document.getElementById(id);
 // ikona z zestawu w index.html (<symbol id="i-...">)
 const ic = name => `<svg class="ic"><use href="#i-${name}"/></svg>`;
@@ -324,14 +324,17 @@ $('clearBtn').onclick = () => {
 
 // przełącznik Szybka / Kręta / Bardzo kręta ustawia ukrytą listę #mode
 function syncModeButtons() { document.querySelectorAll('[data-mode]').forEach(b => { const on = b.dataset.mode === $('mode').value; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); }); }
-document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { $('mode').value = b.dataset.mode; syncModeButtons(); });
+document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { setMode(b.dataset.mode); if (b.dataset.mode !== 'fast') { state.settings.prefer = b.dataset.mode; saveSettings(state.settings); } }); // zapamiętujemy, co wolisz
+function setMode(m) { $('mode').value = m; syncModeButtons(); }
 $('mode').onchange = syncModeButtons;
 
 // przełącznik „Trasa do celu / Losowa pętla”
 function setPlanType(type) {
   document.querySelectorAll('[data-plan]').forEach(b => { const on = b.dataset.plan === type; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); });
   $('loopBox').classList.toggle('hidden', type !== 'loop');
-  for (const id of ['modeBox', 'routeBtn', 'loopBtn']) $(id).classList.toggle('hidden', type === 'loop');
+  for (const id of ['routeBtn', 'loopBtn']) $(id).classList.toggle('hidden', type === 'loop');
+  $('modeBox').classList.toggle('two', type === 'loop'); document.querySelector('[data-mode=fast]').classList.toggle('hidden', type === 'loop'); // pętla „szybka” nie ma sensu
+  if (type === 'loop' && $('mode').value === 'fast') setMode(state.settings.prefer);
 }
 document.querySelectorAll('[data-plan]').forEach(b => b.onclick = () => setPlanType(b.dataset.plan));
 
@@ -349,7 +352,7 @@ async function sceneFor(pts, padM) {
   toast('Mapa krajobrazu nie odpowiada. Szukam po samych zakrętach.', 5000);
   return null;
 }
-const judge = (c, F) => { if (F) c.beauty = C.beauty(c.pts, F, c.roads, c.curv); };
+const judge = (c, F) => { if (F) c.beauty = C.beauty(c.pts, F, c.roads); };
 // Krótki opis, dlaczego trasa dostała taką ocenę.
 function beautyText(b) {
   const p = x => Math.round(x * 100);
@@ -360,7 +363,7 @@ function beautyText(b) {
 // ---------------- LOSOWA PĘTLA ----------------
 // Losujemy 400 pętli na mapie krajobrazu i bierzemy najładniejsze (scenery.js → scenicLoops),
 // wyznaczamy przez nie trasę i mierzymy. Gdy długość odbiega o ponad 12%, skalujemy okrąg i próbujemy jeszcze raz.
-// Z kilku prób zostają 3 najlepsze: ładne, bez nawrotów i o długości bliskiej zadanej.
+// Z kilku prób zostają 3 najlepsze wg wybranego kryterium (scenery.js → rank).
 const DIRS = ['północ', 'północny wschód', 'wschód', 'południowy wschód', 'południe', 'południowy zachód', 'zachód', 'północny zachód'];
 async function viaRoute(pts, box = {}, maxSpur = 6000) {
   let r;
@@ -379,7 +382,9 @@ $('loopGen').onclick = () => busy($('loopGen'), async () => {
   const w = state.waypoints[0], start = [w.lat, w.lon], rand = G.rng(Date.now() % 1e9), fixed = $('loopDir').value, box = {}, list = [];
   const base = rand() * 360; let err = null;
   btn.textContent = 'Czytam krajobraz okolicy';
-  const F = await sceneFor([start], target * 0.3), plan = F ? C.scenicLoops(start, target, fixed === '' ? null : +fixed, F, rand, 7) : [];
+  const pref = $('mode').value, F = await sceneFor([start], target * 0.3);
+  // widoki najważniejsze: wszystkie próby przez ładne okolice; zakręty najważniejsze: część prób losowo, żeby nie pominąć krętych dróg
+  const plan = F ? C.scenicLoops(start, target, fixed === '' ? null : +fixed, F, rand, pref === 'scenic' ? 7 : 4) : [];
   for (let k = 0; k < 7; k++) {
     btn.textContent = `Szukam pętli ${k + 1} z 7`;
     // kierunek dowolny: próby rozkładamy równo dookoła; wybrany: lekkie odchylenia
@@ -398,10 +403,9 @@ $('loopGen').onclick = () => busy($('loopGen'), async () => {
     } catch (e) { err = e; }
   }
   if (!list.length) throw new Error('Serwer tras nie odpowiedział: ' + (err?.message || ''));
-  // różnica długości do 12% nie przeszkadza; dopiero większa obniża miejsce na liście
-  const rank = c => Math.max(0, Math.abs(c.distance / target - 1) - 0.12) * 300 + c.overlap * 150 - (c.beauty ? c.beauty.score * 1.5 : Math.min(c.curv, 80) * 0.4);
-  list.sort((a, b) => rank(a) - rank(b));
-  list.forEach(c => { c.deadEnd = c.overlap > 0.06; });
+  // wada = nawroty albo długość inna od zadanej o ponad 12%
+  list.forEach(c => { c.deadEnd = c.overlap > 0.06; c.bad = c.deadEnd || Math.abs(c.distance / target - 1) > 0.12; });
+  C.rank(list, pref);
   state.candidates = list.slice(0, 3);
   selectCandidate(0);
 });
@@ -423,32 +427,34 @@ async function getCandidates(wps, mode, progress, variants = state.settings.vari
   const list = res.filter(r => r.status === 'fulfilled').flatMap(r => r.value);
   if (!list.length) throw new Error('Żaden silnik tras nie odpowiedział: ' + (res[0].reason?.message || ''));
 
-  let F = null;
-  if (mode === 'scenic') {
-    // „Najładniejsza": z 500 losowych przebiegów wybieramy te przez najładniejsze okolice,
-    // wyznaczamy je na drogach, a na koniec jeszcze ulepszamy zwycięzcę.
+  let F = null, searched = false;
+  if (mode === 'scenic' || mode === 'very') {
+    // Z 500 losowych przebiegów wybieramy te przez najładniejsze okolice, wyznaczamy je na drogach,
+    // a na koniec ulepszamy zwycięzcę. Przy „Krętej” połowa prób to zwykłe objazdy, bez patrzenia na widoki.
     progress?.('Czytam krajobraz okolicy');
     F = await sceneFor(pts, Math.max(8000, Math.max(...pts.map((p, i) => i ? G.dist(pts[i - 1], p) : 0)) * 0.4));
     if (F) {
-      const rand = G.rng(Date.now() % 1e9), box = {}, extra = Math.min(3, Math.floor(variants / 3)), done = [];
-      const lines = C.scenicLines(pts, F, rand, variants - extra, state.settings.maxDetour);
+      searched = true;
+      const rand = G.rng(Date.now() % 1e9), box = {}, extra = Math.min(3, Math.floor(variants / 3)), done = [], base = variants - extra;
+      const plain = mode === 'very' ? Math.floor(base / 2) : 0, lines = C.scenicLines(pts, F, rand, base - plain, state.settings.maxDetour);
+      for (let k = 0; k < plain; k++) { const d = G.detourVariant(pts, rand, 0.12 + 0.06 * (k % 3)); if (d.length > pts.length) lines.push(d); }
       const run = async (line, k) => {
-        progress?.(`Sprawdzam ładną drogę ${k + 1} z ${lines.length + extra}`);
+        progress?.(`Sprawdzam drogę ${k + 1} z ${lines.length + extra}`);
         try {
           const r = await viaRoute(line, box, 20000); r.curv = G.bendiness(r.pts); r.overlap = G.selfOverlap(r.pts); judge(r, F);
-          r.source = `Widokowa ${k + 1}`; r.line = line; list.push(r); done.push(r);
+          r.source = `Wariant ${k + 1}`; r.line = line; list.push(r); done.push(r);
         } catch { /* pojedynczy nieudany wariant pomijamy */ }
       };
       for (let k = 0; k < lines.length; k++) await run(lines[k], k);
       const short = Math.min(...list.map(c => G.length(c.pts))), spread = Math.max(4000, G.length(pts) * 0.12);
       for (let k = 0; k < extra && done.length; k++) {
-        const top = done.filter(r => r.overlap <= 0.04 && r.distance <= short * state.settings.maxDetour).sort((a, b) => b.beauty.score - a.beauty.score)[0] || done[0];
-        await run(C.mutate(top.line, F, rand, spread / (k + 1)), lines.length + k);
+        done.forEach(r => r.bad = r.overlap > 0.04 || r.distance > short * state.settings.maxDetour);
+        await run(C.mutate(C.rank([...done], mode)[0].line, F, rand, spread / (k + 1)), lines.length + k);
       }
-    } else mode = 'very';
+    }
   }
-  if (mode === 'very') {
-    // "Bardzo kręta": dokładamy punkty z boku trasy (objazdy) i sprawdzamy wiele wariantów.
+  if (!searched && (mode === 'very' || mode === 'scenic')) {
+    // Zapasowo, bez mapy krajobrazu: dokładamy punkty z boku trasy (objazdy) i sprawdzamy wiele wariantów.
     // Każdy wariant to jedno zapytanie do OSRM (limit 1/s), więc trwa to kilkanaście sekund.
     const n = variants, seed = Date.now() % 100000;
     let exclude = 'motorway', fails = 0;
@@ -491,8 +497,7 @@ $('routeBtn').onclick = () => busy($('routeBtn'), async () => {
     c.bad = c.tooLong || c.deadEnd;
   });
   if (mode === 'fast') list.sort((a, b) => a.duration - b.duration);
-  else if (list.some(c => c.beauty)) list.sort((a, b) => (a.bad - b.bad) || (b.beauty.score - a.beauty.score) || (b.curv - a.curv));
-  else list.sort((a, b) => (a.bad - b.bad) || (b.curv - a.curv));
+  else C.rank(list, mode);
   state.candidates = list;
   selectCandidate(0);
 });
@@ -510,17 +515,16 @@ function selectCandidate(i) {
     <li class="${k === i ? 'sel' : ''}" data-k="${k}"><div class="grow">
       <div class="cand-name">${esc(o.source)} ${o.tooLong ? '<span class="badge b-warn">za długa</span>' : ''}${o.deadEnd ? ' <span class="badge b-warn">nawroty</span>' : ''}</div>
       <div class="cand-stats"><span>${G.km(o.distance)}<small>km${o.ratio > 1.02 ? ` +${Math.round((o.ratio - 1) * 100)}%` : ''}</small></span>
-        <span>${o.curv.toFixed(0)}<small>°/km zakrętów</small></span></div>
-      ${o.beauty ? `<div class="sub">${beautyText(o.beauty)}</div>${k === i && o.distance > 25000 ? `<div class="sub"><b>Najładniej: km ${o.beauty.best.map(x => x.toFixed(0)).join('–')}</b></div>` : ''}`
-        : `<div class="curvebar"><i style="width:${Math.max(4, o.curv / maxCurv * 100).toFixed(0)}%"></i></div>`}</div>
-      ${o.beauty ? `<span class="score ${o.beauty.score >= 60 ? 'good' : o.beauty.score >= 45 ? 'mid' : 'poor'}" aria-label="ładność ${o.beauty.score} na 100">${o.beauty.score}</span>` : ''}
-      ${k === i && !o.beauty ? `<span class="badge" style="background:var(--moss);color:#fff">wybrana</span>` : ''}</li>`).join('');
+        ${(scenic => { const curv = `<span>${o.curv.toFixed(0)}<small>°/km zakrętów</small></span>`, look = o.beauty ? `<span>${o.beauty.score}<small>/100 widoki</small></span>` : ''; return scenic ? look + curv : curv + look; })($('mode').value === 'scenic')}</div>
+      ${o.beauty ? `<div class="sub">${beautyText(o.beauty)}</div>${k === i && o.distance > 25000 ? `<div class="sub"><b>Najładniej: km ${o.beauty.best.map(x => x.toFixed(0)).join('–')}</b></div>` : ''}` : ''}
+      <div class="curvebar"><i style="width:${Math.max(4, $('mode').value === 'scenic' && o.beauty ? o.beauty.score : o.curv / maxCurv * 100).toFixed(0)}%"></i></div></div>
+      ${k === i ? `<span class="badge" style="background:var(--moss);color:#fff">wybrana</span>` : ''}</li>`).join('');
   $('candidates').onclick = e => { const k = e.target.closest('[data-k]')?.dataset.k; if (k != null) selectCandidate(+k); };
   setRoute({
     name: c.title || routeName(state.waypoints),
     pts: c.pts, offroad: false, source: c.source, fromPlan: !c.loop
   }, false);
-  toast(`Wybrano: ${c.source}, ${G.km(c.distance)} km${c.beauty ? `, ładność ${c.beauty.score}/100` : ''}`);
+  toast(`Wybrano: ${c.source}, ${G.km(c.distance)} km${c.beauty ? `, ${c.curv.toFixed(0)}°/km, widoki ${c.beauty.score}/100` : ''}`);
 }
 
 function routeName(wps) {
@@ -1414,7 +1418,7 @@ $('aiPlan').onclick = () => busy($('aiPlan'), async () => {
   const s = state.settings;
   const prompt = `Zaplanuj trasę motocyklową: ${want}
 Zwróć WYŁĄCZNIE obiekt JSON (bez komentarza, bez \`\`\`) w formacie:
-{"nazwa":"krótka nazwa","punkty":[{"nazwa":"Miejscowość, gmina, Polska","lat":51.0,"lon":22.0}],"tryb":"scenic" (najładniejsza) lub "fast","uwagi":"2–4 zdania: co warto zobaczyć, na co uważać"}
+{"nazwa":"krótka nazwa","punkty":[{"nazwa":"Miejscowość, gmina, Polska","lat":51.0,"lon":22.0}],"tryb":"very" (najpierw zakręty), "scenic" (najpierw widoki) lub "fast","uwagi":"2–4 zdania: co warto zobaczyć, na co uważać"}
 Daj 4–12 punktów w kolejności jazdy (pierwszy = start, ostatni = meta; przy pętli powtórz start). Wybieraj punkty leżące na drogach publicznych, które wymuszą przejazd ładnymi, krętymi drogami.`;
   const txt = await S.askClaude({ apiKey: s.apiKey, model: s.model, system: AI_SYSTEM, prompt, maxTokens: 1500 });
   const json = JSON.parse(txt.slice(txt.indexOf('{'), txt.lastIndexOf('}') + 1));
@@ -1430,7 +1434,7 @@ Daj 4–12 punktów w kolejności jazdy (pierwszy = start, ostatni = meta; przy 
     if (isFinite(use.lat) && isFinite(use.lon)) wps.push(use);
   }
   state.waypoints = wps; renderWaypoints();
-  $('mode').value = json.tryb === 'fast' ? 'fast' : 'scenic'; syncModeButtons();
+  setMode(json.tryb === 'fast' ? 'fast' : json.tryb === 'scenic' ? 'scenic' : 'very');
   $('aiOut').textContent = `${json.nazwa}\n\n${json.uwagi || ''}\n\nPunkty wstawione do zakładki Plan — wyznaczam trasę.`;
   document.querySelector('#tabs [data-tab=plan]').click();
   $('routeBtn').click();
@@ -1471,7 +1475,7 @@ $('saveSettings').onclick = () => {
 $('ver').textContent = VERSION;
 
 // ---------------- START ----------------
-applyTheme(); syncModeButtons();
+applyTheme(); setMode(state.settings.prefer);
 renderWaypoints();
 const reloadLayers = () => listLayers().then(l => { state.layers = l || []; drawLayers(); }).catch(err => console.warn('warstwy:', err));
 reloadLayers();
