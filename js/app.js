@@ -15,7 +15,7 @@ import { SURF, matchSurface } from './surface.js';
 import { initLibrary } from './library.js';
 import { loadSettings, saveSettings, saveLayer, deleteLayer, listLayers } from './store.js';
 
-const VERSION = '0.7.2';
+const VERSION = '0.7.3';
 const $ = id => document.getElementById(id);
 // ikona z zestawu w index.html (<symbol id="i-...">)
 const ic = name => `<svg class="ic"><use href="#i-${name}"/></svg>`;
@@ -731,7 +731,7 @@ function renderSurface() {
     if (sand.length) html += `<div class="alert warn">Piach: km ${rng(sand)}.</div>`;
     const road = r.bounds.filter(b => b.type === 'road'), bad = sf.runs.filter(x => ['szuter', 'grunt', 'piach'].includes(x.g) && x.to - x.from > 300 && road.some(b => x.from >= b.from - 50 && x.to <= b.to + 50));
     if (bad.length) html += `<div class="alert warn">Na odcinkach asfaltowych trafia się nieutwardzona droga: km ${rng(bad)}.</div>`;
-    html += `<p class="hint">Bez asfaltu: ${kmTxt(off)} km z ${G.km(r.lengthM)} km.${sf.guessM > 500 ? ` Dla ${kmTxt(sf.guessM)} km nawierzchnię oceniłem po rodzaju drogi, bo mapa jej nie podaje.` : ''}</p>`;
+    html += `<p class="hint">Bez asfaltu: ${kmTxt(off)} km z ${kmTxt(r.lengthM - (sf.totals.brak || 0))} km o znanej nawierzchni.${sf.guessM > 500 ? ` Dla ${kmTxt(sf.guessM)} km nawierzchnię oceniłem po rodzaju drogi, bo mapa jej nie podaje.` : ''}</p>`;
   }
   document.querySelectorAll('.surfOut').forEach(x => x.innerHTML = html);
 }
