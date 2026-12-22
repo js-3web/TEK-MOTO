@@ -16,7 +16,7 @@ import * as C from './scenery.js';
 import { initLibrary } from './library.js';
 import { loadSettings, saveSettings, saveLayer, deleteLayer, listLayers } from './store.js';
 
-const VERSION = '0.9.0';
+const VERSION = '0.9.1';
 const $ = id => document.getElementById(id);
 // ikona z zestawu w index.html (<symbol id="i-...">)
 const ic = name => `<svg class="ic"><use href="#i-${name}"/></svg>`;
@@ -38,6 +38,7 @@ const state = {
   history: [],      // poprzednie wersje trasy (do „Cofnij”)
   pick: null,       // tryb wskazywania punktów na mapie
   trip: { days: 1, hour: '09:00', ends: null, lodging: {} }, // podział na dni; ends = końce dni w metrach
+  pool: null,       // sprawdzone już drogi dla tych samych punktów: {key, list}
   scene: null,      // pole krajobrazu dla okolicy (scenery.js)
   wxCache: null,    // pobrana prognoza godzinowa dla obecnej trasy
   places: {},       // znalezione miejsca: kategoria -> lista
@@ -324,10 +325,16 @@ $('clearBtn').onclick = () => {
 
 // przełącznik Szybka / Kręta / Bardzo kręta ustawia ukrytą listę #mode
 function syncModeButtons() { document.querySelectorAll('[data-mode]').forEach(b => { const on = b.dataset.mode === $('mode').value; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); }); }
-document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { setMode(b.dataset.mode); if (b.dataset.mode !== 'fast') { state.settings.prefer = b.dataset.mode; saveSettings(state.settings); } }); // zapamiętujemy, co wolisz
+document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { setMode(b.dataset.mode); if (b.dataset.mode !== 'fast') { state.settings.prefer = b.dataset.mode; saveSettings(state.settings); reorder(); } }); // zapamiętujemy, co wolisz
 function setMode(m) { $('mode').value = m; syncModeButtons(); }
 $('mode').onchange = syncModeButtons;
 
+// Zmiana „Kręta/Widokowa” przestawia gotowe propozycje od razu, bez nowego szukania
+// (chyba że trasa była już ręcznie poprawiana, wtedy jej nie ruszamy).
+function reorder() {
+  const l = state.candidates; if (!l.length || !l.every(c => c.beauty) || state.history.length || !l.some(c => c.source === state.route?.source)) return;
+  C.rank(l, $('mode').value); selectCandidate(0);
+}
 // przełącznik „Trasa do celu / Losowa pętla”
 function setPlanType(type) {
   document.querySelectorAll('[data-plan]').forEach(b => { const on = b.dataset.plan === type; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); });
@@ -435,14 +442,19 @@ async function getCandidates(wps, mode, progress, variants = state.settings.vari
     F = await sceneFor(pts, Math.max(8000, Math.max(...pts.map((p, i) => i ? G.dist(pts[i - 1], p) : 0)) * 0.4));
     if (F) {
       searched = true;
-      const rand = G.rng(Date.now() % 1e9), box = {}, extra = Math.min(3, Math.floor(variants / 3)), done = [], base = variants - extra;
+      const rand = G.rng(Date.now() % 1e9), box = {}, extra = Math.min(3, Math.floor(variants / 3)), base = variants - extra;
+      // Drogi sprawdzone wcześniej dla tych samych punktów zostają w puli, więc kolejne szukanie
+      // (także w drugim trybie) może wynik tylko poprawić.
+      const key = pts.map(p => p.map(x => x.toFixed(4))).join('|');
+      if (state.pool?.key !== key) state.pool = { key, n: 0, list: [] };
+      const done = state.pool.list;
       const plain = mode === 'very' ? Math.floor(base / 2) : 0, lines = C.scenicLines(pts, F, rand, base - plain, state.settings.maxDetour);
       for (let k = 0; k < plain; k++) { const d = G.detourVariant(pts, rand, 0.12 + 0.06 * (k % 3)); if (d.length > pts.length) lines.push(d); }
       const run = async (line, k) => {
         progress?.(`Sprawdzam drogę ${k + 1} z ${lines.length + extra}`);
         try {
           const r = await viaRoute(line, box, 20000); r.curv = G.bendiness(r.pts); r.overlap = G.selfOverlap(r.pts); judge(r, F);
-          r.source = `Wariant ${k + 1}`; r.line = line; list.push(r); done.push(r);
+          r.source = `Wariant ${++state.pool.n}`; r.line = line; done.push(r);
         } catch { /* pojedynczy nieudany wariant pomijamy */ }
       };
       for (let k = 0; k < lines.length; k++) await run(lines[k], k);
@@ -451,6 +463,8 @@ async function getCandidates(wps, mode, progress, variants = state.settings.vari
         done.forEach(r => r.bad = r.overlap > 0.04 || r.distance > short * state.settings.maxDetour);
         await run(C.mutate(C.rank([...done], mode)[0].line, F, rand, spread / (k + 1)), lines.length + k);
       }
+      list.push(...done);
+      if (done.length > 40) { C.rank(done, mode); done.length = 40; }
     }
   }
   if (!searched && (mode === 'very' || mode === 'scenic')) {

@@ -144,12 +144,12 @@ export function mainShare(legs) {
 // ---------- kolejność propozycji ----------
 // pref 'very':   najpierw krętość; trasy różniące się o mniej niż 10% najlepszej uznajemy za tak samo
 //                kręte i wtedy wygrywa ładniejsza.
-// pref 'scenic': odwrotnie — najpierw widoki (przedziały co 5 punktów), potem krętość.
+// pref 'scenic': odwrotnie — najpierw widoki (przedziały co 3 punkty), potem krętość.
 // Trasy z wadą (za długie, z nawrotami) zawsze lądują na końcu.
 export function rank(list, pref) {
   const good = list.filter(c => !c.bad), pool = good.length ? good : list;
   const maxC = Math.max(...pool.map(c => c.curv), 1), maxB = Math.max(...pool.map(c => c.beauty?.score ?? 0));
-  const tier = c => pref === 'scenic' && c.beauty ? Math.floor((maxB - c.beauty.score) / 5) : Math.floor((1 - c.curv / maxC) * 10 + 1e-9);
+  const tier = c => pref === 'scenic' && c.beauty ? Math.floor((maxB - c.beauty.score) / 3) : Math.floor((1 - c.curv / maxC) * 10 + 1e-9);
   const second = c => pref === 'scenic' && c.beauty ? c.curv : c.beauty?.score ?? c.curv;
   return list.sort((a, b) => (!!a.bad - !!b.bad) || (tier(a) - tier(b)) || (second(b) - second(a)));
 }
