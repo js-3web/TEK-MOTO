@@ -13,6 +13,7 @@ const DEFAULTS = {
   consumption: 6.0,     // spalanie l/100 km (ustaw swoje!)
   reserve: 4,           // rezerwa, której nie planujemy zużyć, l
   fuelRadius: 1500,     // jak daleko od trasy szukać stacji, m
+  placeRadius: 1000,    // jak daleko od trasy szukać ciekawych miejsc, m
   gmSegKm: 80,          // długość odcinka linku Google Maps
   gmPerSeg: 9,          // punkty pośrednie w linku (max 9)
   weatherStepKm: 25,    // co ile km sprawdzać pogodę

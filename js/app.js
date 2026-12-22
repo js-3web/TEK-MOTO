@@ -10,9 +10,12 @@ import { planStops } from './geo.js';
 import { parseGpx, joinTracks, writeGpx } from './gpx.js';
 import { splitToLinks } from './gmaps.js';
 import * as S from './services.js';
-import { loadSettings, saveSettings, saveRoute, listRoutes, deleteRoute, saveLayer, deleteLayer, listLayers } from './store.js';
+import * as T from './time.js';
+import { SURF, matchSurface } from './surface.js';
+import { initLibrary } from './library.js';
+import { loadSettings, saveSettings, saveLayer, deleteLayer, listLayers } from './store.js';
 
-const VERSION = '0.6.0';
+const VERSION = '0.7.0';
 const $ = id => document.getElementById(id);
 // ikona z zestawu w index.html (<symbol id="i-...">)
 const ic = name => `<svg class="ic"><use href="#i-${name}"/></svg>`;
@@ -33,7 +36,11 @@ const state = {
   layers: [],       // ślady TET/RATS zapisane w telefonie
   history: [],      // poprzednie wersje trasy (do „Cofnij”)
   pick: null,       // tryb wskazywania punktów na mapie
+  trip: { days: 1, hour: '09:00', ends: null, lodging: {} }, // podział na dni; ends = końce dni w metrach
+  wxCache: null,    // pobrana prognoza godzinowa dla obecnej trasy
+  places: {},       // znalezione miejsca: kategoria -> lista
 };
+let library = null; // zakładka „Trasy” (library.js), uruchamiana na końcu pliku
 
 // ---------------- MAPA ----------------
 // Leaflet to biblioteka do map. Kafelki (tiles) to małe obrazki 256×256 px,
@@ -56,8 +63,12 @@ const layers = {
   wps: L.layerGroup().addTo(map),
   weather: L.layerGroup().addTo(map),
   fuel: L.layerGroup().addTo(map),
+  places: L.layerGroup().addTo(map),
+  days: L.layerGroup().addTo(map),
   me: L.layerGroup().addTo(map),
 };
+// Szeroki ekran (laptop, tablet poziomo): panel stoi z lewej strony zamiast wysuwać się z dołu.
+const wideQuery = window.matchMedia('(min-width: 900px)');
 
 // ---------------- POMOCNIKI UI ----------------
 let toastT;
@@ -101,6 +112,7 @@ function sheetSnaps() {
   return { min: 108 + safeB, half: vh * 0.5, full: vh * 0.88 };
 }
 function dragStart(y) {
+  if (wideQuery.matches) return; // na laptopie panel jest nieruchomy
   const el = $('sheet');
   Object.assign(sheetDrag, { active: true, moved: false, y0: y, h0: el.getBoundingClientRect().height, t: performance.now(), lastY: y, v: 0 });
 }
@@ -165,6 +177,8 @@ document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => {
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-' + b.dataset.tab));
   if ($('sheet').className === 'min') setSheet('half');
   if (b.dataset.tab === 'export') renderExport();
+  if (b.dataset.tab === 'lib') library.render();
+  if (b.dataset.tab === 'weather') renderWhen();
   if (b.dataset.tab === 'settings') renderSettings();
 });
 const needRoute = () => { if (!state.route) throw new Error('Najpierw wyznacz trasę albo wczytaj GPX.'); return state.route; };
@@ -177,7 +191,9 @@ function renderWaypoints() {
   state.waypoints.forEach((w, i) => {
     const kind = i === 0 ? 'start' : i === state.waypoints.length - 1 && i > 0 ? 'end' : '';
     const m = L.marker([w.lat, w.lon], { icon: pinIcon(i + 1, kind), draggable: true }).addTo(layers.wps);
-    m.on('dragend', () => { const p = m.getLatLng(); w.lat = p.lat; w.lon = p.lng; w.name = `punkt ${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}`; renderWaypoints(); });
+    m.on('dragend', () => { const p = m.getLatLng(); w.lat = p.lat; w.lon = p.lng; w.name = `punkt ${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}`; renderWaypoints();
+      if (state.route?.fromPlan && state.waypoints.length > 1) $('routeBtn').click(); // przesunięty punkt = nowa trasa
+    });
   });
   $('wpList').innerHTML = state.waypoints.map((w, i) => `
     <li><span class="grow">${esc(w.name)}</span>
@@ -198,6 +214,7 @@ function addWaypoint(lat, lon, name) {
 }
 
 map.on('click', e => {
+  if (lineDrag.just) return; // to było puszczenie przeciąganej trasy, nie stuknięcie
   if (state.pick) { handlePick(e.latlng); return; } // tryb wskazywania punktów (edytor)
   // Dotknięcie mapy: w zakładce Plan dodaje punkt; gdy jest trasa — pokazuje kilometr.
   const planOpen = $('tab-plan').classList.contains('active');
@@ -304,9 +321,60 @@ $('clearBtn').onclick = () => {
 };
 
 // przełącznik Szybka / Kręta / Bardzo kręta ustawia ukrytą listę #mode
-function syncModeButtons() { document.querySelectorAll('.seg-control button').forEach(b => b.classList.toggle('on', b.dataset.mode === $('mode').value)); }
-document.querySelectorAll('.seg-control button').forEach(b => b.onclick = () => { $('mode').value = b.dataset.mode; syncModeButtons(); });
+function syncModeButtons() { document.querySelectorAll('[data-mode]').forEach(b => { const on = b.dataset.mode === $('mode').value; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); }); }
+document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { $('mode').value = b.dataset.mode; syncModeButtons(); });
 $('mode').onchange = syncModeButtons;
+
+// przełącznik „Trasa do celu / Losowa pętla”
+function setPlanType(type) {
+  document.querySelectorAll('[data-plan]').forEach(b => { const on = b.dataset.plan === type; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); });
+  $('loopBox').classList.toggle('hidden', type !== 'loop');
+  for (const id of ['modeBox', 'routeBtn', 'loopBtn']) $(id).classList.toggle('hidden', type === 'loop');
+}
+document.querySelectorAll('[data-plan]').forEach(b => b.onclick = () => setPlanType(b.dataset.plan));
+
+// ---------------- LOSOWA PĘTLA ----------------
+// Losujemy punkty na okręgu przechodzącym przez start (geo.js → loopPoints), wyznaczamy przez nie
+// trasę i mierzymy. Gdy długość odbiega o ponad 12%, skalujemy okrąg i próbujemy jeszcze raz.
+// Z kilku prób zostają 3 najlepsze: bez nawrotów, najbliższe długości i najbardziej kręte.
+const DIRS = ['północ', 'północny wschód', 'wschód', 'południowy wschód', 'południe', 'południowy zachód', 'zachód', 'północny zachód'];
+async function viaRoute(pts, box = {}) {
+  let r;
+  if (!box.noExclude) try { r = (await S.osrmRoute(pts, { exclude: 'motorway' }))[0]; } catch { }
+  if (!r) { r = (await S.osrmRoute(pts))[0]; box.noExclude = true; }
+  r.pts = G.cleanVias(r.pts, r.legs); r.distance = G.length(r.pts);
+  return r;
+}
+$('loopGen').onclick = () => busy($('loopGen'), async () => {
+  const target = Math.max(30, Math.min(600, +$('loopKm').value || 200)) * 1000, btn = $('loopGen');
+  if (!state.waypoints.length) {
+    btn.textContent = 'Ustalam pozycję…';
+    const me = await locate(); state.waypoints = [{ lat: me[0], lon: me[1], name: 'moja lokalizacja' }];
+  }
+  state.waypoints = [state.waypoints[0]]; renderWaypoints();
+  const w = state.waypoints[0], start = [w.lat, w.lon], rand = G.rng(Date.now() % 1e9), fixed = $('loopDir').value, box = {}, list = [];
+  const base = rand() * 360; let err = null;
+  for (let k = 0; k < 5; k++) {
+    btn.textContent = `Szukam pętli ${k + 1} z 5`;
+    // kierunek dowolny: próby rozkładamy równo dookoła; wybrany: lekkie odchylenia
+    const brg = fixed === '' ? (base + k * 144) % 360 : (+fixed + (rand() - 0.5) * 40 + 360) % 360, seed = Math.floor(rand() * 1e9);
+    try {
+      let r = await viaRoute(G.loopPoints(start, target, brg, G.rng(seed)), box);
+      if (Math.abs(r.distance / target - 1) > 0.12) {
+        const r2 = await viaRoute(G.loopPoints(start, target, brg, G.rng(seed), Math.max(0.4, Math.min(2, target / r.distance))), box);
+        if (Math.abs(r2.distance - target) < Math.abs(r.distance - target)) r = r2;
+      }
+      const dir = DIRS[Math.round(brg / 45) % 8];
+      list.push({ ...r, curv: G.bendiness(r.pts), overlap: G.selfOverlap(r.pts), source: `Pętla na ${dir}`, loop: true, title: `${w.name.split(',')[0]}: pętla na ${dir}` });
+    } catch (e) { err = e; }
+  }
+  if (!list.length) throw new Error('Serwer tras nie odpowiedział: ' + (err?.message || ''));
+  const rank = c => Math.abs(c.distance / target - 1) * 100 + c.overlap * 150 - Math.min(c.curv, 80) * 0.4;
+  list.sort((a, b) => rank(a) - rank(b));
+  list.forEach(c => { c.deadEnd = c.overlap > 0.06; });
+  state.candidates = list.slice(0, 3);
+  selectCandidate(0);
+});
 
 // ---------------- WYZNACZANIE TRASY ----------------
 // Pobieramy kilka wariantów i liczymy dla każdego "krętość" (stopnie skrętu na km).
@@ -337,6 +405,7 @@ async function getCandidates(wps, mode, progress) {
         let r;
         try { r = (await S.osrmRoute(via, { exclude }))[0]; }
         catch (e) { if (!exclude) throw e; exclude = null; r = (await S.osrmRoute(via))[0]; } // serwer nie zna "exclude"
+        r.pts = G.cleanVias(r.pts, r.legs); // bez wjazdów w ślepe drogi
         r.source = `Objazd ${v + 1}`; r.via = via; list.push(r);
       } catch { fails++; /* pojedynczy nieudany wariant pomijamy */ }
     }
@@ -389,8 +458,8 @@ function selectCandidate(i) {
       ${k === i ? `<span class="badge" style="background:var(--moss);color:#fff">wybrana</span>` : ''}</li>`).join('');
   $('candidates').onclick = e => { const k = e.target.closest('[data-k]')?.dataset.k; if (k != null) selectCandidate(+k); };
   setRoute({
-    name: routeName(state.waypoints),
-    pts: c.pts, offroad: false, source: c.source
+    name: c.title || routeName(state.waypoints),
+    pts: c.pts, offroad: false, source: c.source, fromPlan: !c.loop
   }, false);
   toast(`Wybrano: ${c.source}, ${G.km(c.distance)} km`);
 }
@@ -401,8 +470,8 @@ function routeName(wps) {
 }
 // Dopasowanie widoku mapy z uwzględnieniem panelu, który zasłania dół ekranu.
 function fitRoute(pts, maxZoom = 15) {
-  const sheetH = $('sheet').getBoundingClientRect().height;
-  map.fitBounds(G.bounds(pts), { paddingTopLeft: [20, 90], paddingBottomRight: [20, sheetH + 20], maxZoom });
+  const box = $('sheet').getBoundingClientRect(), wide = wideQuery.matches;
+  map.fitBounds(G.bounds(pts), { paddingTopLeft: wide ? [box.width + 40, 200] : [20, 90], paddingBottomRight: [wide ? 70 : 20, wide ? 30 : box.height + 20], maxZoom });
 }
 
 // ---------------- AKTYWNA TRASA ----------------
@@ -417,6 +486,9 @@ function setRoute(route, fit = true) {
   const cleaned = G.cleanJoins(route.segments);
   route.segments = cleaned.segs;
   if (cleaned.removed > 30) toast(`Usunięto nawroty na łączeniach odcinków (${Math.round(cleaned.removed)} m).`, 3500);
+  const prev = state.route;
+  if (fit === null) for (const k of ['marks', 'savedId']) route[k] ??= prev?.[k]; // edycja: zachowujemy, co było
+  route.marks ??= []; route.surface ??= null;
   const c = G.composeSegments(route.segments);
   route.pts = c.pts; route.bounds = c.bounds;
   route.offroad = route.segments.some(sg => sg.type === 'track');
@@ -424,13 +496,19 @@ function setRoute(route, fit = true) {
   route.lengthM = route.cum[route.cum.length - 1];
   route.curv = G.bendiness(route.pts);
   route.asc = G.ascent(route.pts);
-  if (fit !== null) { state.fuelRaw = null; state.history = []; } // nowa trasa (nie edycja): stare stacje i historia nieaktualne
-  state.route = route; state.weather = []; state.fuel = [];
+  if (fit !== null) { // nowa trasa (nie edycja): stare stacje, miejsca, historia i podział na dni są nieaktualne
+    state.fuelRaw = null; state.history = []; state.places = {};
+    state.trip = { days: 1, hour: state.trip.hour, ends: null, lodging: {}, ...route.trip };
+  } else if (state.trip.ends && prev) { // edycja: granice dni przesuwamy proporcjonalnie do nowej długości
+    state.trip.ends = state.trip.ends.map(e => e / prev.lengthM * route.lengthM);
+  }
+  state.route = route; state.weather = []; state.fuel = []; state.wxCache = null;
   layers.weather.clearLayers(); layers.fuel.clearLayers();
-  $('weatherOut').innerHTML = ''; $('fuelOut').innerHTML = ''; $('editInfo').innerHTML = '';
-  drawRoute();
+  $('weatherOut').innerHTML = ''; $('bestOut').innerHTML = ''; $('fuelOut').innerHTML = ''; $('editInfo').innerHTML = '';
+  drawRoute(fit !== null); renderPlaces();
   if (fit !== null) fitRoute(route.pts, fit ? 15 : 13);
-  renderSummary(); renderEditor();
+  renderSummary(); renderEditor(); renderWhen(); renderSurface();
+  $('dragHint').classList.toggle('hidden', !route.segments.some(sg => sg.type === 'road'));
   $('sliceBox').classList.remove('hidden');
   $('sliceFrom').value = 0; $('sliceTo').value = Math.ceil(route.lengthM / 1000);
 }
@@ -450,13 +528,19 @@ function renderSummary() {
     stat(r.curv.toFixed(0), '°/km', 'zakręty') +
     (offKm ? stat(offKm.toFixed(0), 'km', 'teren') : r.asc ? stat(Math.round(r.asc), 'm', 'podjazdy') : stat(Math.round(avgSpeed(r)), 'km/h', 'średnio'));
   // pasek odcinków: proporcje asfalt / teren
-  $('segStrip').innerHTML = r.bounds.map(b => `<i style="flex:${Math.max(b.to - b.from, 1)};background:${b.type === 'track' ? 'var(--gravel)' : 'var(--tarmac)'}"></i>`).join('');
+  $('segStrip').innerHTML = colorRuns(r).map(b => `<i style="flex:${Math.max(b.to - b.from, 1)};background:var(${b.css})"></i>`).join('');
+  $('segStrip').classList.toggle('dense', !!r.surface);
+  $('sumUndo').classList.toggle('hidden', !state.history.length);
   drawProfile();
   updateControlsOffset();
 }
+// Z czego kolorujemy trasę: z nawierzchni (gdy sprawdzona), inaczej z podziału asfalt/teren.
+const colorRuns = r => r.surface ? r.surface.runs.map(x => ({ ...x, css: SURF[x.g].css }))
+  : r.bounds.map(b => ({ ...b, css: b.type === 'track' ? '--gravel' : '--tarmac' }));
+$('sumUndo').onclick = () => $('undoBtn').click();
 // Przyciski mapy (warstwy, zoom, lokalizacja) przesuwamy pod kartę trasy.
 function updateControlsOffset() {
-  const h = $('summary').classList.contains('hidden') ? 0 : $('summary').getBoundingClientRect().height + 8;
+  const h = wideQuery.matches || $('summary').classList.contains('hidden') ? 0 : $('summary').getBoundingClientRect().height + 8;
   document.documentElement.style.setProperty('--top-offset', `${h + 12}px`);
 }
 $('sumToggle').onclick = () => {
@@ -504,14 +588,15 @@ function drawProfile() {
   const vals = pts.map(p => p.v), lo = kind === 'ele' ? Math.min(...vals) : 0, hi = Math.max(...vals, lo + 1);
   const X = m => m / r.lengthM * W, Y = v => bottom - (v - lo) / (hi - lo) * (bottom - top);
   // wypełnienie kolorem odcinka (asfalt/teren), z przejściem do przezroczystości
-  for (const b of r.bounds) {
-    const col = cssVar(b.type === 'track' ? '--gravel' : '--tarmac');
-    const grad = g.createLinearGradient(0, top, 0, bottom);
+  const shape = new Path2D(); shape.moveTo(0, bottom); pts.forEach(p => shape.lineTo(X(p.m), Y(p.v))); shape.lineTo(W, bottom); shape.closePath();
+  for (const b of colorRuns(r)) {
+    const col = cssVar(b.css), grad = g.createLinearGradient(0, top, 0, bottom);
     grad.addColorStop(0, col + 'CC'); grad.addColorStop(1, col + '1A');
-    g.beginPath(); g.moveTo(X(b.from), bottom);
-    pts.filter(p => p.m >= b.from - 1 && p.m <= b.to + 1).forEach(p => g.lineTo(X(p.m), Y(p.v)));
-    g.lineTo(X(b.to), bottom); g.closePath(); g.fillStyle = grad; g.fill();
+    g.save(); g.beginPath(); g.rect(X(b.from), 0, Math.max(1, X(b.to) - X(b.from)), H); g.clip(); // rysujemy tylko w pasku tego odcinka
+    g.fillStyle = grad; g.fill(shape); g.restore();
   }
+  // granice dni
+  if (state.trip.days > 1) { g.fillStyle = cssVar('--ink'); schedule(r).ends.slice(0, -1).forEach(e => { for (let y = top; y < bottom; y += 6) g.fillRect(X(e) - .75, y, 1.5, 3); }); }
   g.beginPath(); pts.forEach((p, k) => k ? g.lineTo(X(p.m), Y(p.v)) : g.moveTo(X(p.m), Y(p.v)));
   g.strokeStyle = cssVar('--ink'); g.lineWidth = 1.5; g.stroke();
   // stacje: pionowe kreski u dołu
@@ -522,10 +607,12 @@ function drawProfile() {
   state.weather.filter(w => w.ok).forEach((w, k, arr) => { if (arr.length > 12 && k % 2) return; g.fillText(S.wmo(w.code)[0], Math.min(W - 8, Math.max(8, X(w.m))), 11); });
   const lbl = kind === 'ele' ? `wysokość ${Math.round(lo)}–${Math.round(hi)} m n.p.m.` : `zakręty wzdłuż trasy (max ${Math.round(hi)}°/km)`;
   $('profileLegend').innerHTML = `<span>${lbl}</span>` +
-    (r.bounds.some(b => b.type === 'road') ? '<span><i style="background:var(--tarmac)"></i>asfalt</span>' : '') +
-    (r.bounds.some(b => b.type === 'track') ? '<span><i style="background:var(--gravel)"></i>teren</span>' : '') +
+    (r.surface ? Object.keys(SURF).filter(k => r.surface.totals[k] >= 100).map(k => `<span><i style="background:var(${SURF[k].css})"></i>${SURF[k].label} ${kmTxt(r.surface.totals[k])} km</span>`).join('')
+      : (r.bounds.some(b => b.type === 'road') ? '<span><i style="background:var(--tarmac)"></i>asfalt</span>' : '') +
+        (r.bounds.some(b => b.type === 'track') ? '<span><i style="background:var(--gravel)"></i>teren</span>' : '')) +
     (state.fuel.length ? `<span>│ stacje (${state.fuel.length})</span>` : '');
 }
+const kmTxt = m => (m / 1000).toFixed(m < 10000 ? 1 : 0).replace('.', ',');
 window.addEventListener('resize', () => { drawProfile(); updateControlsOffset(); });
 
 function drawRoute(animate = true) {
@@ -533,8 +620,10 @@ function drawRoute(animate = true) {
   const r = state.route;
   const casing = cssVar('--ink') || '#1E2B2B';
   L.polyline(r.pts, { color: casing, weight: 9, opacity: .35, lineCap: 'round', interactive: false }).addTo(layers.route);
-  for (const sg of r.segments) {
-    const line = L.polyline(sg.pts, { renderer: svgRenderer, color: cssVar(sg.type === 'track' ? '--gravel' : '--tarmac'), weight: 5.5, lineCap: 'round', lineJoin: 'round' }).addTo(layers.route);
+  const runs = r.surface ? colorRuns(r).map(x => ({ css: x.css, pts: G.cut(r.pts, r.cum, x.from, x.to) }))
+    : r.segments.map(sg => ({ css: sg.type === 'track' ? '--gravel' : '--tarmac', pts: sg.pts }));
+  for (const sg of runs) {
+    const line = L.polyline(sg.pts, { renderer: svgRenderer, interactive: false, color: cssVar(sg.css), weight: 5.5, lineCap: 'round', lineJoin: 'round' }).addTo(layers.route);
     // animacja: długość ścieżki ustawiamy na 1000 "jednostek" i odsłaniamy ją przez CSS
     const el = line.getElement?.();
     if (el && animate) { el.setAttribute('pathLength', '1000'); el.classList.add('route-draw');
@@ -546,13 +635,111 @@ function drawRoute(animate = true) {
   }
 }
 
+// ---------------- PRZECIĄGANIE TRASY PALCEM LUB MYSZĄ ----------------
+// Palec: przytrzymaj linię 0,3 s (krótszy ruch przesuwa mapę). Mysz: złap linię i pociągnij.
+// Po puszczeniu przeliczamy TYLKO okolicę tego miejsca (geo.js → dragWindow), a resztę
+// trasy — np. znalezione wcześniej kręte drogi — zostawiamy bez zmian.
+const lineDrag = { on: false, just: false };
+{
+  const el = $('map');
+  const at = e => { const b = el.getBoundingClientRect(); return map.containerPointToLatLng([e.clientX - b.left, e.clientY - b.top]); };
+  const cancel = () => { clearTimeout(lineDrag.timer); lineDrag.wait = false; };
+  const finish = () => { lineDrag.on = false; lineDrag.ghost?.remove(); lineDrag.dot?.remove(); map.dragging.enable(); };
+  function grab() {
+    lineDrag.wait = false; lineDrag.on = true; map.dragging.disable(); map.closePopup();
+    const g = lineDrag.hit;
+    lineDrag.dot = L.marker(g.p, { icon: L.divIcon({ className: '', html: '<div class="drag-dot"></div>', iconSize: [34, 34] }), interactive: false, zIndexOffset: 1000 }).addTo(map);
+    lineDrag.ghost = L.polyline([g.a, g.p, g.b], { renderer: svgRenderer, interactive: false, color: cssVar('--ink'), weight: 3, dashArray: '4 7' }).addTo(map);
+  }
+  el.addEventListener('pointerdown', e => {
+    if (lineDrag.on || lineDrag.wait) { cancel(); if (lineDrag.on) finish(); return; } // drugi palec = powiększanie mapy
+    const r = state.route;
+    if (!r || state.pick || lineDrag.working || (e.pointerType === 'mouse' && e.button) || e.target.closest('.leaflet-marker-icon, .leaflet-popup, .leaflet-control')) return;
+    const ll = at(e), n = G.nearestOnLine(r.pts, [ll.lat, ll.lng]), m = r.cum[n.i] + n.along, p = G.pointAt(r.pts, r.cum, m);
+    const a = map.latLngToContainerPoint(ll), b = map.latLngToContainerPoint(p);
+    if (a.distanceTo(b) > (e.pointerType === 'mouse' ? 8 : 20)) return;
+    const w = Math.max(2000, r.lengthM * 0.01);
+    lineDrag.hit = { m, p, a: G.pointAt(r.pts, r.cum, m - w), b: G.pointAt(r.pts, r.cum, m + w) };
+    Object.assign(lineDrag, { wait: true, moved: false, x: e.clientX, y: e.clientY, mouse: e.pointerType === 'mouse' });
+    if (lineDrag.mouse) map.dragging.disable(); // żeby mysz nie ruszyła mapy
+    else lineDrag.timer = setTimeout(grab, 300);
+  }, true);
+  window.addEventListener('pointermove', e => {
+    if (lineDrag.wait && Math.hypot(e.clientX - lineDrag.x, e.clientY - lineDrag.y) > (lineDrag.mouse ? 4 : 9)) { if (lineDrag.mouse) grab(); else cancel(); }
+    if (!lineDrag.on) return;
+    const ll = at(e); lineDrag.moved = true;
+    lineDrag.dot.setLatLng(ll); lineDrag.ghost.setLatLngs([lineDrag.hit.a, ll, lineDrag.hit.b]);
+  });
+  window.addEventListener('pointercancel', () => { cancel(); if (lineDrag.on) finish(); });
+  window.addEventListener('pointerup', async e => {
+    if (lineDrag.wait) { cancel(); if (lineDrag.mouse) map.dragging.enable(); return; }
+    if (!lineDrag.on) return;
+    const ll = at(e), moved = lineDrag.moved, { m, p } = lineDrag.hit;
+    lineDrag.just = true; setTimeout(() => lineDrag.just = false, 400);
+    if (!moved || map.latLngToContainerPoint(ll).distanceTo(map.latLngToContainerPoint(p)) < 12) return finish();
+    lineDrag.on = false; lineDrag.working = true; lineDrag.dot.getElement()?.firstChild.classList.add('wait');
+    try { await dragRoute(m, [ll.lat, ll.lng]); } catch (err) { toast('❌ ' + err.message, 5000); }
+    finally { lineDrag.working = false; finish(); }
+  });
+}
+async function dragRoute(m, target) {
+  const r = needRoute(), k = r.bounds.findIndex(b => m >= b.from - 1 && m <= b.to + 1), b = r.bounds[k];
+  if (!b) throw new Error('Tego miejsca nie da się przesunąć.');
+  if (b.type === 'track') throw new Error('To ślad terenowy, jego przebiegu nie zmieniam. Użyj „Omiń asfaltem” w zakładce Teren.');
+  const p = G.pointAt(r.pts, r.cum, m), [x, y] = G.dragWindow(m, G.dist(p, target), b.from, b.to);
+  const A = G.pointAt(r.pts, r.cum, x), B = G.pointAt(r.pts, r.cum, y);
+  toast('Przeliczam trasę…', 6000);
+  let mid;
+  try { mid = await viaRoute([A, target, B]); }
+  catch { mid = await S.brouterRoute([A, target, B]); } // zapasowy silnik tras
+  if (state.route !== r) throw new Error('Trasa zmieniła się w trakcie przeliczania.');
+  // skład nowego odcinka: początek bez zmian + przeliczony środek + koniec bez zmian
+  let line = mid.pts;
+  if (x - b.from > 1) { const j = G.joinSpur(G.cut(r.pts, r.cum, b.from, x), line); line = [...j.a, ...j.b]; }
+  if (b.to - y > 1) { const j = G.joinSpur(line, G.cut(r.pts, r.cum, y, b.to)); line = [...j.a, ...j.b]; }
+  const d = (G.length(line) - (b.to - b.from)) / 1000;
+  editRoute(r.segments.map((sg, i) => i === k ? { ...sg, pts: line } : sg), `trasa ${d >= 0 ? 'dłuższa' : 'krótsza'} o ${Math.abs(d).toFixed(1).replace('.', ',')} km`);
+}
+
+// ---------------- NAWIERZCHNIA ----------------
+async function runSurface() {
+  const r = needRoute(), pts = G.simplify(r.pts, 10), parts = []; let cur = [pts[0]], len = 0;
+  for (let i = 1; i < pts.length; i++) {
+    len += G.dist(pts[i - 1], pts[i]); cur.push(pts[i]);
+    if (len > 25000 || cur.length > 350) { parts.push(cur); cur = [pts[i]]; len = 0; }
+  }
+  if (cur.length > 1) parts.push(cur);
+  const { ways, failed } = await S.waysAlong(parts, (i, n) => document.querySelectorAll('.surfBtn').forEach(b => b.textContent = `Sprawdzam ${i} z ${n}`));
+  if (state.route !== r) return;
+  r.surface = { ...matchSurface(r.pts, ways), failed, parts: parts.length };
+  drawRoute(false); renderSummary(); renderSurface();
+}
+document.querySelectorAll('.surfBtn').forEach(b => b.onclick = () => busy(b, runSurface).finally(renderSurface));
+function renderSurface() {
+  const r = state.route, sf = r?.surface;
+  document.querySelectorAll('.surfBox').forEach(x => x.classList.toggle('hidden', !r));
+  document.querySelectorAll('.surfBtn').forEach(b => { if (!b.disabled) b.innerHTML = ic('ground') + (sf ? 'Sprawdź ponownie' : 'Sprawdź nawierzchnię'); });
+  let html = '';
+  if (sf) {
+    const off = ['szuter', 'grunt', 'piach'].reduce((a, k) => a + (sf.totals[k] || 0), 0), rng = l => l.slice(0, 8).map(x => `${(x.from / 1000).toFixed(1)}–${(x.to / 1000).toFixed(1)}`.replaceAll('.', ',')).join('; km ') + (l.length > 8 ? ` i ${l.length - 8} innych` : '');
+    if (sf.failed) html += `<div class="alert warn">Nie pobrano ${sf.failed} z ${sf.parts} fragmentów, bo serwer był zajęty. Spróbuj ponownie za chwilę.</div>`;
+    if (sf.no.length) html += `<div class="alert bad"><b>Możliwy zakaz wjazdu</b> wg OpenStreetMap: km ${rng(sf.no)}. Sprawdź znaki na miejscu, decydują one, a nie mapa.</div>`;
+    const sand = sf.runs.filter(x => x.g === 'piach');
+    if (sand.length) html += `<div class="alert warn">Piach: km ${rng(sand)}.</div>`;
+    const road = r.bounds.filter(b => b.type === 'road'), bad = sf.runs.filter(x => ['szuter', 'grunt', 'piach'].includes(x.g) && x.to - x.from > 300 && road.some(b => x.from >= b.from - 50 && x.to <= b.to + 50));
+    if (bad.length) html += `<div class="alert warn">Na odcinkach asfaltowych trafia się nieutwardzona droga: km ${rng(bad)}.</div>`;
+    html += `<p class="hint">Bez asfaltu: ${kmTxt(off)} km z ${G.km(r.lengthM)} km.${sf.guessM > 500 ? ` Dla ${kmTxt(sf.guessM)} km nawierzchnię oceniłem po rodzaju drogi, bo mapa jej nie podaje.` : ''}</p>`;
+  }
+  document.querySelectorAll('.surfOut').forEach(x => x.innerHTML = html);
+}
+
 // ---------------- EDYTOR TRASY ----------------
 // Każda zmiana tworzy NOWĄ listę odcinków; poprzednią odkładamy na stos (history) — stąd „Cofnij”.
 function editRoute(segments, label) {
   const r = state.route;
-  state.history.push({ name: r.name, segments: r.segments, source: r.source });
+  state.history.push({ name: r.name, segments: r.segments, source: r.source, surface: r.surface });
   if (state.history.length > 30) state.history.shift();
-  setRoute({ name: r.name, segments, source: r.source }, null);
+  setRoute({ name: r.name, segments, source: r.source, fromPlan: false }, null);
   if (state.fuelRaw) renderFuel(); // stacje zostają na mapie po zmianie trasy
   toast('Zrobione: ' + label + '. Możesz cofnąć.', 3000);
 }
@@ -578,14 +765,19 @@ $('segList').onclick = e => {
 };
 
 // Najlepsza trasa asfaltowa między punktami, wg stylu z listy „Asfalt: szybko / kręto”.
-async function roadBetween(points) {
+// `avoid`: linia, której nie chcemy powtarzać (np. powrót inną drogą niż dojazd).
+async function roadBetween(points, avoid = null) {
   const style = $('roadStyle').value;
   const wps = points.map(p => ({ lat: p[0], lon: p[1], name: '' }));
-  const list = await getCandidates(wps, style === 'curvy' ? 'curvy' : 'fast');
+  const list = await getCandidates(wps, style === 'curvy' || avoid ? 'curvy' : 'fast');
   const shortest = Math.min(...list.map(c => c.distance));
   const ok = list.filter(c => c.distance <= shortest * state.settings.maxDetour && c.overlap <= 0.04);
   const pool = ok.length ? ok : list;
   pool.sort(style === 'curvy' ? (a, b) => b.curv - a.curv : (a, b) => a.duration - b.duration);
+  if (avoid) { // najpierw jak najmniej wspólnej drogi (w progach co 10%), potem wybrany styl
+    pool.forEach(c => c.shared = Math.round(G.sharedWith(c.pts, avoid) * 10));
+    pool.sort((a, b) => a.shared - b.shared); // sort jest stabilny: przy remisie zostaje poprzednia kolejność
+  }
   return pool[0].pts;
 }
 
@@ -634,7 +826,8 @@ $('addApproach').onclick = () => busy($('addApproach'), async () => {
 });
 $('addReturn').onclick = () => busy($('addReturn'), async () => {
   const r = needRoute();
-  const pts = await roadBetween([r.pts[r.pts.length - 1], r.pts[0]]);
+  const roads = r.segments.filter(sg => sg.type === 'road').flatMap(sg => sg.pts);
+  const pts = await roadBetween([r.pts[r.pts.length - 1], r.pts[0]], roads.length ? roads : null);
   editRoute([...r.segments, { type: 'road', name: 'Powrót asfaltem', pts }], 'dodano powrót do startu');
 });
 // Zjazd z trasy do punktu i z powrotem w to samo miejsce trasy.
@@ -677,9 +870,9 @@ $('editWeather').onclick = () => busy($('editWeather'), async () => {
 });
 $('editFuel').onclick = () => busy($('editFuel'), async () => {
   const f = await runFuel();
-  $('editInfo').innerHTML = f.summary + `<p class="hint">${f.count} stacji na mapie (⛽). Stuknij stację → „Dodaj zjazd”. Pełna lista w zakładce Paliwo.</p>`;
+  $('editInfo').innerHTML = f.summary + `<p class="hint">${f.count} stacji na mapie (⛽). Stuknij stację → „Dodaj zjazd”. Pełna lista w zakładce Po drodze.</p>`;
 });
-// „Do OsmAnd” w edytorze otwiera zakładkę Eksport: tam jest kontrola trasy i eksport w częściach.
+// „Do OsmAnd” w edytorze otwiera zakładkę Eksport: tam jest kontrola trasy przed wysłaniem.
 $('editExport').onclick = () => document.querySelector('#tabs [data-tab=export]').click();
 
 // Przycisk „Dodaj zjazd” w okienku stacji i w tabeli (zakładka Paliwo).
@@ -838,18 +1031,37 @@ function defaultDepart() {
 }
 $('depart').value = defaultDepart();
 
-// Start: dwa pola (zakładka Pogoda i edytor) pokazują tę samą wartość.
+// Start: dwa pola (zakładka Termin i edytor) pokazują tę samą wartość.
 $('depart2').value = $('depart').value;
-$('depart').onchange = () => $('depart2').value = $('depart').value;
-$('depart2').onchange = () => $('depart').value = $('depart2').value;
+function setDepart(v) { $('depart').value = $('depart2').value = v; if (state.weather.length) runWeather().catch(() => { }); renderWhen(); }
+$('depart').onchange = () => setDepart($('depart').value);
+$('depart2').onchange = () => setDepart($('depart2').value);
+const departT = () => new Date($('depart').value).getTime() / 1000;
+
+// Plan dni dla trasy: ends = gdzie kończy się każdy dzień (m), starts = kiedy się zaczyna (s).
+function schedule(r, t0 = departT()) {
+  const { days, hour, ends } = state.trip;
+  return { ends: ends?.length === days ? [...ends.slice(0, -1), r.lengthM] : T.splitDays(r.lengthM, days, m => timeTo(r, m)), starts: T.dayStarts(t0, days, hour) };
+}
+const arriveAt = (r, m, sc) => T.arrival(m, sc.ends, sc.starts, x => timeTo(r, x));
+const typeAt = (r, m) => (r.bounds.find(b => m <= b.to) || r.bounds[r.bounds.length - 1]).type;
+
+// Pobiera prognozę godzinową raz na trasę; potem przez pół godziny korzysta z zapamiętanej.
+async function forecast(r) {
+  const c = state.wxCache;
+  if (c?.route === r && Date.now() - c.at < 18e5) return c;
+  const samples = G.sampleEvery(r.pts, Math.max(5, state.settings.weatherStepKm) * 1000);
+  const raw = await S.weatherRaw(samples.map(o => o.p));
+  return state.wxCache = { route: r, at: Date.now(), samples, raw };
+}
 
 async function runWeather() {
   const r = needRoute();
-  const t0 = new Date($('depart').value).getTime() / 1000;
-  if (!t0) throw new Error('Ustaw godzinę startu.');
-  const samples = G.sampleEvery(r.pts, state.settings.weatherStepKm * 1000)
-    .map(o => ({ ...o, t: t0 + timeTo(r, o.m) }));
-  const wx = await S.weatherAlong(samples);
+  if (!departT()) throw new Error('Ustaw godzinę startu.');
+  const { samples, raw } = await forecast(r);
+  if (state.route !== r) throw new Error('Trasa zmieniła się w trakcie pobierania.');
+  const sc = schedule(r), multi = state.trip.days > 1;
+  const wx = samples.map((o, i) => { const t = arriveAt(r, o.m, sc); return { ...o, t, ...S.pickHour(raw[i], t) }; });
   state.weather = wx;
   layers.weather.clearLayers();
   wx.forEach(w => {
@@ -873,13 +1085,13 @@ async function runWeather() {
   const table = `<div class="wxstrip">` + wx.map(w => {
     const wet = w.ok && (w.rain >= 0.5 || w.prob >= 60), windy = w.ok && w.gust >= 55;
     return `<div class="wx${wet ? ' wet' : ''}${windy ? ' windy' : ''}" title="${S.wmo(w.code)[1]}">
-      <span class="t">${fmtTime(w.t, true)}</span><span class="i">${S.wmo(w.code)[0]}</span>
+      <span class="t">${fmtTime(w.t, !multi)}</span><span class="i">${S.wmo(w.code)[0]}</span>
       <span class="temp">${w.ok ? Math.round(w.temp) + '°' : '–'}</span>
       <span class="r">${w.ok ? (w.rain > 0 ? w.rain + ' mm' : (w.prob ?? 0) + '%') : ''}</span>
       <span class="k">km ${(w.m / 1000).toFixed(0)}${windy ? ', wiatr' : ''}</span></div>`;
   }).join('') + '</div>';
   $('weatherOut').innerHTML = alerts.join('') + table;
-  drawProfile();
+  drawProfile(); renderWhen();
   return { alerts: alerts.join(''), table };
 }
 $('weatherBtn').onclick = () => busy($('weatherBtn'), runWeather);
@@ -889,6 +1101,124 @@ function fmtTime(t, short) {
   return short ? d.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })
     : d.toLocaleString('pl-PL', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
 }
+
+// ---------------- KIEDY JECHAĆ ----------------
+// Dla każdego dnia i godziny wyjazdu liczymy, kiedy byłbyś w każdym miejscu trasy, i oceniamy
+// pogodę oraz zmrok (time.js → penalty, rideScore). Prognozę mamy już w telefonie.
+const HOURS = [6, 8, 10, 12, 14, 16, 18];
+const isoLocal = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+$('bestBtn').onclick = () => busy($('bestBtn'), async () => {
+  const r = needRoute(), { samples, raw } = await forecast(r), base = schedule(r).ends, rows = [];
+  for (let d = 0; d < 10; d++) {
+    const cells = HOURS.map(h => {
+      const dt = new Date(); dt.setDate(dt.getDate() + d); dt.setHours(h, 0, 0, 0);
+      const t0 = dt.getTime() / 1000; if (t0 < Date.now() / 1000) return null;
+      const sc = { ends: base, starts: T.dayStarts(t0, state.trip.days, state.trip.hour) };
+      const at = samples.map((o, i) => { const t = arriveAt(r, o.m, sc), w = S.pickHour(raw[i], t), dark = T.isDark(o.p, t); return { w, dark, p: w.ok ? T.penalty(w, dark, typeAt(r, o.m) === 'track') : null }; });
+      const score = T.rideScore(at.map(x => x.p)); if (score == null) return null;
+      const share = f => Math.round(at.filter(f).length / at.length * 100), temps = at.map(x => x.w.temp);
+      const wet = share(x => x.w.rain >= 0.1), dark = share(x => x.dark), gust = Math.max(...at.map(x => x.w.gust));
+      return { dt, score, why: [wet ? `opady na ${wet}% trasy` : 'sucho', `${Math.round(Math.min(...temps))} do ${Math.round(Math.max(...temps))}°C`, gust > 45 ? `porywy ${Math.round(gust)} km/h` : '', dark ? `po ciemku ${dark}% trasy` : ''].filter(Boolean).join(', ') };
+    });
+    if (cells.some(Boolean)) rows.push(cells);
+  }
+  if (!rows.length) throw new Error('Prognoza nie obejmuje tej trasy w najbliższych dniach.');
+  const best = rows.map(c => c.filter(Boolean).sort((a, b) => b.score - a.score)[0]).sort((a, b) => b.score - a.score).slice(0, 3);
+  const cls = x => x >= 75 ? 'good' : x >= 50 ? 'mid' : 'poor', day = d => d.toLocaleDateString('pl-PL', { weekday: 'short', day: 'numeric', month: 'numeric' });
+  $('bestOut').innerHTML = `<ul class="list cards">` + best.map((c, i) => `<li data-dep="${isoLocal(c.dt)}"><span class="score ${cls(c.score)}">${c.score}</span><span class="grow"><b>${day(c.dt)}, ${c.dt.getHours()}:00</b><div class="sub">${c.why}</div></span><button class="secondary">Ustaw</button></li>`).join('') + `</ul>
+    <details class="howto"><summary>Wszystkie dni i godziny</summary><table class="heat"><thead><tr><th></th>${HOURS.map(h => `<th>${h}:00</th>`).join('')}</tr></thead><tbody>${rows.map(c => `<tr><th>${day(c.find(Boolean).dt)}</th>${c.map(x => x ? `<td><button class="score ${cls(x.score)}" data-dep="${isoLocal(x.dt)}" title="${x.why}">${x.score}</button></td>` : '<td></td>').join('')}</tr>`).join('')}</tbody></table>
+    <p>Ocena od 0 do 100: im mniej deszczu, wiatru, zimna i jazdy po ciemku, tym wyższa. Progi dobrałem sam, to podpowiedź, a nie norma.</p></details>`;
+});
+$('bestOut').onclick = e => { const v = e.target.closest('[data-dep]')?.dataset.dep; if (!v) return; setDepart(v); busy($('weatherBtn'), runWeather); toast('Ustawiono wyjazd: ' + new Date(v).toLocaleString('pl-PL', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })); };
+
+// Słońce i lista dni. Liczone na miejscu, bez internetu, więc odświeżamy po każdej zmianie.
+const dur = s => { const m = Math.round(s / 60); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')} h`; };
+const hm = t => new Date(t * 1000).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
+function renderWhen() {
+  const r = state.route; layers.days.clearLayers();
+  $('tripDays').value = state.trip.days; $('tripHour').value = state.trip.hour;
+  if (!r || !departT()) { $('sunOut').innerHTML = r ? '' : '<p class="hint">Najpierw wyznacz trasę albo wczytaj ślad.</p>'; $('dayList').innerHTML = ''; return; }
+  const sc = schedule(r), n = state.trip.days, step = Math.max(1000, r.lengthM / 300);
+  let dark = 0, darkOff = 0;
+  for (let m = step / 2; m < r.lengthM; m += step) if (T.isDark(G.pointAt(r.pts, r.cum, m), arriveAt(r, m, sc))) { dark += step; if (typeAt(r, m) === 'track') darkOff += step; }
+  const sun = T.sunTimes(r.pts[0][0], r.pts[0][1], sc.starts[0]), end = arriveAt(r, r.lengthM, sc);
+  $('sunOut').innerHTML = `<div class="alert ${darkOff > 500 ? 'bad' : dark > 500 ? 'warn' : 'ok'}">${ic('moon')}<span>` +
+    (n === 1 ? `Meta o <b>${fmtTime(end, new Date(end * 1000).getDate() === new Date(sc.starts[0] * 1000).getDate())}</b> (wg średnich prędkości). ` : '') +
+    (sun.set ? `Słońce: ${hm(sun.rise)}–<b>${hm(sun.set)}</b>. ` : '') +
+    (darkOff > 500 ? `<b>${kmTxt(darkOff)} km terenu wypada po ciemku.</b> Wyjedź wcześniej albo skróć trasę.` : dark > 500 ? `Po ciemku ${kmTxt(dark)} km asfaltu.` : 'Cała trasa za dnia.') + '</span></div>';
+  $('dayList').innerHTML = n < 2 ? '' : sc.ends.map((e, i) => {
+    const from = i ? sc.ends[i - 1] : 0, bed = state.trip.lodging[i], a = sc.starts[i], b = a + timeTo(r, e) - timeTo(r, from);
+    const w = state.weather.filter(x => x.ok && x.m >= from && x.m <= e), wet = w.filter(x => x.rain >= 0.1).length;
+    if (i < n - 1) L.marker(G.pointAt(r.pts, r.cum, e), { icon: L.divIcon({ className: '', html: `<span class="day-pin">${ic('moon')}${i + 1}</span>`, iconSize: null, iconAnchor: [22, 14] }) }).bindPopup(`Koniec dnia ${i + 1}, km ${(e / 1000).toFixed(0)}`).addTo(layers.days);
+    return `<li><div class="grow"><b>${new Date(a * 1000).toLocaleDateString('pl-PL', { weekday: 'long', day: 'numeric', month: 'numeric' })}</b>
+      <div class="sub">km ${(from / 1000).toFixed(0)}–${(e / 1000).toFixed(0)}, czyli ${G.km(e - from)} km, jazda ${dur(b - a)}, ${hm(a)}–${hm(b)}${w.length ? `, ${wet ? 'deszcz po drodze' : 'sucho'}, ${Math.round(Math.min(...w.map(x => x.temp)))} do ${Math.round(Math.max(...w.map(x => x.temp)))}°C` : ''}</div>
+      ${bed ? `<div class="note">Nocleg: ${esc(bed.name)}</div>` : ''}
+      <div class="chips"><button class="chip" data-day="zoom:${i}">Pokaż</button>${i < n - 1 ? `<button class="chip" data-day="less:${i}" aria-label="skróć dzień o 10 km">−10 km</button><button class="chip" data-day="more:${i}" aria-label="wydłuż dzień o 10 km">+10 km</button><button class="chip" data-day="bed:${i}">${ic('bed')}${bed ? 'Zmień nocleg' : 'Szukaj noclegu'}</button>` : ''}</div><div class="beds" id="beds${i}"></div></div></li>`;
+  }).join('');
+}
+const tripChanged = () => { renderWhen(); drawProfile(); if (state.weather.length) runWeather().catch(() => { }); };
+$('tripDays').onchange = () => { const n = Math.max(1, Math.min(14, Math.round(+$('tripDays').value) || 1)); state.trip = { ...state.trip, days: n, ends: null, lodging: {} }; tripChanged(); };
+$('tripHour').onchange = () => { state.trip.hour = $('tripHour').value || '09:00'; tripChanged(); };
+let beds = [];
+$('dayList').onclick = e => {
+  const b = e.target.closest('button'), r = state.route; if (!b || !r) return;
+  if (b.dataset.bed != null) { const x = beds[+b.dataset.bed]; state.trip.lodging[x.day] = { name: x.name, lat: x.lat, lon: x.lon }; renderWhen(); toast('Nocleg zapisany, trafi też do pliku GPX.'); return; }
+  const [act, k] = (b.dataset.day || '').split(':'), i = +k, sc = schedule(r); if (!act) return;
+  if (act === 'zoom') { fitRoute(G.cut(r.pts, r.cum, i ? sc.ends[i - 1] : 0, sc.ends[i])); setSheet('min'); }
+  if (act === 'less' || act === 'more') {
+    const lo = (i ? sc.ends[i - 1] : 0) + 5000, hi = sc.ends[i + 1] - 5000, v = sc.ends[i] + (act === 'more' ? 10000 : -10000);
+    if (v < lo || v > hi) return toast('Dalej się nie da, sąsiedni dzień byłby za krótki.');
+    sc.ends[i] = v; state.trip.ends = sc.ends; delete state.trip.lodging[i]; tripChanged();
+  }
+  if (act === 'bed') busy(b, async () => {
+    const p = G.pointAt(r.pts, r.cum, sc.ends[i]), all = await S.lodgingNear(p);
+    beds = all.map(x => ({ ...x, day: i, off: G.dist(p, [x.lat, x.lon]) })).sort((x, y) => (y.named - x.named) || (x.off - y.off)).slice(0, 12);
+    const box = $('beds' + i); if (!box) return;
+    box.innerHTML = beds.length ? '<ul class="list">' + beds.map((x, j) => `<li><span class="grow"><b>${esc(x.name)}</b><div class="sub">${[x.name === x.kind ? '' : esc(x.kind), kmTxt(x.off) + ' km od końca dnia', x.phone ? `<a href="tel:${esc(x.phone.replace(/[^+\d]/g, ''))}">${esc(x.phone)}</a>` : '', x.web ? `<a href="${esc(x.web)}" target="_blank" rel="noopener">strona</a>` : ''].filter(Boolean).join(', ')}</div></span><button class="secondary" data-bed="${j}">Wybierz</button></li>`).join('') + '</ul>' : '<p class="hint">Brak noclegów do 8 km. Przesuń koniec dnia o 10 km i spróbuj ponownie.</p>';
+  });
+};
+
+// ---------------- CIEKAWE MIEJSCA ----------------
+$('placeCats').innerHTML = Object.entries(S.PLACE_CATS).map(([k, c]) => `<button class="chip" data-cat="${k}" aria-pressed="false">${ic(c.icon)}${c.label}</button>`).join('');
+$('placeCats').onclick = e => {
+  const b = e.target.closest('[data-cat]'); if (!b) return; const cat = b.dataset.cat;
+  if (state.places[cat]) { delete state.places[cat]; renderPlaces(); return; } // drugie stuknięcie chowa kategorię
+  busy(b, async () => {
+    const r = needRoute(), found = await S.placesAlong(G.sampleEvery(r.pts, 2000).map(o => o.p), state.settings.placeRadius, cat);
+    if (state.route === r) state.places[cat] = found;
+  }).then(renderPlaces);
+};
+let placeList = [];
+const isMark = p => state.route.marks.some(m => Math.abs(m.lat - p.lat) < 1e-5 && Math.abs(m.lon - p.lon) < 1e-5);
+function renderPlaces() {
+  layers.places.clearLayers();
+  document.querySelectorAll('[data-cat]').forEach(b => { const on = !!state.places[b.dataset.cat]; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  const r = state.route, cats = Object.keys(state.places); if (!r) { $('placeOut').innerHTML = ''; return; }
+  const simp = cats.length ? G.simplify(r.pts, 20) : [], cum = G.cumulative(simp), seen = new Set();
+  // przy każdym miejscu liczymy kilometr trasy; nazwane i bliższe trasy mają pierwszeństwo
+  let all = cats.flatMap(c => state.places[c]).map(p => { const n = G.nearestOnLine(simp, [p.lat, p.lon]); return { ...p, km: (cum[n.i] + n.along) / 1000, off: n.d }; }).filter(p => p.off <= state.settings.placeRadius);
+  const total = all.length;
+  all = all.sort((a, b) => (b.named - a.named) || (a.off - b.off)).slice(0, 80).sort((a, b) => a.km - b.km);
+  placeList = all.filter(p => !seen.has(p.id) && seen.add(p.id));
+  const info = p => [p.name === p.kind ? '' : p.kind, kmTxt(p.off) + ' km od trasy', p.hours].filter(Boolean).map(esc).join(', ');
+  placeList.forEach((p, i) => L.marker([p.lat, p.lon], { icon: L.divIcon({ className: '', html: `<span class="place-pin${isMark(p) ? ' star' : ''}">${ic(S.PLACE_CATS[p.cat].icon)}</span>`, iconSize: [26, 26] }) })
+    .bindPopup(`<b>${esc(p.name)}</b><br>km ${p.km.toFixed(0)}, ${info(p)}<div class="popbtns"><button data-pl="go:${i}">Dodaj zjazd</button><button data-pl="star:${i}" class="alt">${isMark(p) ? 'Usuń z pliku GPX' : 'Zapisz w pliku GPX'}</button></div>`).addTo(layers.places));
+  // gwiazdki spoza aktualnie pokazanych kategorii też rysujemy
+  r.marks.filter(m => !placeList.some(p => Math.abs(m.lat - p.lat) < 1e-5 && Math.abs(m.lon - p.lon) < 1e-5)).forEach(m => L.marker([m.lat, m.lon], { icon: L.divIcon({ className: '', html: `<span class="place-pin star">${ic('star')}</span>`, iconSize: [26, 26] }) }).bindPopup(esc(m.name)).addTo(layers.places));
+  $('placeOut').innerHTML = (r.marks.length ? `<div class="callout">W pliku GPX: ${r.marks.map(m => esc(m.name)).join(', ')}.</div>` : '') +
+    (!cats.length ? '' : placeList.length ? '<ul class="list">' + placeList.map((p, i) => `<li><span class="place-pin${isMark(p) ? ' star' : ''}">${ic(S.PLACE_CATS[p.cat].icon)}</span><span class="grow"><b>km ${p.km.toFixed(0)}</b> ${esc(p.name)}<div class="sub">${info(p)}</div></span>
+      <button class="ghost starbtn" data-pl="star:${i}" aria-pressed="${isMark(p)}" aria-label="${isMark(p) ? 'usuń z pliku GPX' : 'zapisz w pliku GPX'}">${ic('star')}</button><button class="secondary" data-pl="go:${i}">Zjazd</button></li>`).join('') + '</ul>' + (total > 80 ? `<p class="hint">Pokazuję 80 najbliższych trasy z ${total}. Zmniejsz odległość w zakładce Więcej, żeby zawęzić.</p>` : '')
+      : `<p class="hint">Nic do ${state.settings.placeRadius} m od trasy. Zwiększ odległość w zakładce Więcej.</p>`);
+}
+document.addEventListener('click', e => {
+  const btn = e.target.closest?.('[data-pl]'); if (!btn) return;
+  const [act, i] = btn.dataset.pl.split(':'), p = placeList[+i], r = state.route; if (!p || !r) return;
+  map.closePopup();
+  if (act === 'go') return busy(btn, () => insertDetour([p.lat, p.lon], `Zjazd: ${p.name}`));
+  if (isMark(p)) r.marks = r.marks.filter(m => !(Math.abs(m.lat - p.lat) < 1e-5 && Math.abs(m.lon - p.lon) < 1e-5));
+  else r.marks = [...r.marks, { lat: p.lat, lon: p.lon, name: p.name }];
+  renderPlaces();
+}, true);
 
 // ---------------- PALIWO ----------------
 // Zasięg = (pojemność − rezerwa) / spalanie × 100.
@@ -931,7 +1261,7 @@ function renderFuel() {
       <span class="fuel-pin" style="${isStop(s) ? 'background:var(--signal);border-color:var(--signal-ink);color:var(--signal-ink)' : ''}">${ic('fuel')}</span>
       <span class="grow"><b>km ${s.km.toFixed(0)}</b> ${esc(s.name)}<div class="sub">${isStop(s) ? 'proponowane tankowanie, ' : ''}${(s.off / 1000).toFixed(1)} km od trasy${s.hours ? ', ' + esc(s.hours) : ''}</div></span>
       <button class="secondary" data-st="${i}" aria-label="dodaj zjazd na stację">Zjazd</button></li>`).join('') + '</ul>';
-  if (!st.length) html += `<p class="hint">Brak stacji do ${state.settings.fuelRadius} m od trasy (serwer zwrócił ${stations.length} w okolicy). Zwiększ promień w Opcjach.</p>`;
+  if (!st.length) html += `<p class="hint">Brak stacji do ${state.settings.fuelRadius} m od trasy (serwer zwrócił ${stations.length} w okolicy). Zwiększ promień w zakładce Więcej.</p>`;
   if (note) html = `<div class="alert warn">${esc(note)}</div>` + html;
   html += `<p class="hint">Źródło: ${esc(source)}. „Zjazd” dodaje dojazd do stacji i powrót na trasę.</p>`;
   drawProfile();
@@ -943,50 +1273,59 @@ $('fuelBtn').onclick = () => busy($('fuelBtn'), runFuel);
 // ---------------- EKSPORT ----------------
 function renderExport() {
   const r = state.route;
-  $('exportWhat').innerHTML = r ? `Eksportujesz: <b>${esc(r.name)}</b>, ${G.km(r.lengthM)} km${r.source ? ` (${esc(r.source)})` : ''}` : '';
+  $('exportWhat').innerHTML = r ? `Eksportujesz: <b>${esc(r.name)}</b>, ${G.km(r.lengthM)} km${r.source && !r.name.toLowerCase().includes(r.source.toLowerCase()) ? ` (${esc(r.source)})` : ''}` : '';
   const rep = r ? G.repeatedStretches(r.pts) : [];
   $('exportCheck').innerHTML = !r ? '' : rep.length
-    ? `<div class="alert warn">Trasa przejeżdża drugi raz tą samą drogą: ${rep.map(x => `km ${x.fromKm.toFixed(0)}–${x.toKm.toFixed(0)}`).join(', ')}.
-       W takich miejscach OsmAnd może „przeskoczyć” na drugi przejazd i pokazać nawrót. Bezpieczniej wysłać trasę <b>w częściach</b> i jechać plik po pliku.</div>`
-    : '<div class="alert ok">Trasa nie przejeżdża dwa razy tą samą drogą — jeden plik wystarczy.</div>';
-  $('gpxExportParts').classList.toggle('hidden', !r || r.segments.length < 2);
-  if (!r) { $('gmOut').innerHTML = '<p class="hint">Brak trasy.</p>'; renderSaved(); return; }
+    ? `<div class="alert warn">Trasa przejeżdża drugi raz tą samą drogą: ${rep.map(x => `km ${x.fromKm.toFixed(1)}–${x.toKm.toFixed(1)}`.replaceAll('.', ',')).join('; ')}.
+       Tam OsmAnd może pomylić przejazd „tam” z „z powrotem”, więc patrz na mapę, a nie tylko na strzałkę.</div>`
+    : '<div class="alert ok">Trasa nie przejeżdża dwa razy tą samą drogą.</div>';
+  const parts = !!r && r.segments.length > 1, days = !!r && state.trip.days > 1;
+  $('gpxExportParts').classList.toggle('hidden', !parts); $('gpxExportDays').classList.toggle('hidden', !days);
+  $('moreExport').classList.toggle('hidden', !parts && !days);
+  if (!r) { $('gmOut').innerHTML = '<p class="hint">Brak trasy.</p>'; return; }
   const links = splitToLinks(r.pts, state.settings.gmSegKm, Math.min(9, state.settings.gmPerSeg));
   $('gmOut').innerHTML = (r.offroad ? '<div class="alert bad">Trasa ma odcinki terenowe — Google Maps nie poprowadzi po szutrach i drogach leśnych. Do terenu użyj GPX i OsmAnd.</div>' : '') +
     '<ul class="list">' + links.map((l, i) => `<li><span class="swatch" style="background:var(--tarmac)"></span><span class="grow">Odcinek ${i + 1}<div class="sub">km ${l.fromKm.toFixed(0)}–${l.toKm.toFixed(0)}</div></span>
       <a class="btnlink" href="${l.url}" target="_blank" rel="noopener">${ic('map')}Otwórz</a></li>`).join('') + '</ul>' +
     '<p class="hint">Google układa drogę między punktami po swojemu — przed jazdą porównaj z mapą tutaj.</p>';
-  renderSaved();
 }
 // Nazwa pliku: trasa + wariant + data i godzina. Przy tej samej nazwie OsmAnd
 // mógł pokazywać wcześniej zaimportowany plik zamiast nowego.
 function exportLabel(r, suffix = '') {
   const d = new Date(), pad = n => String(n).padStart(2, '0');
   const stamp = `${pad(d.getDate())}.${pad(d.getMonth() + 1)} ${pad(d.getHours())}${pad(d.getMinutes())}`;
-  return `${suffix ? suffix + ' - ' : ''}${r.name}${r.source && r.source !== 'GPX' ? ' - ' + r.source : ''} ${stamp}`;
+  return `${suffix ? suffix + ' - ' : ''}${r.name}${r.source && r.source !== 'GPX' && !r.name.toLowerCase().includes(r.source.toLowerCase()) ? ' - ' + r.source : ''} ${stamp}`;
 }
 const fileName = label => (label.replace(/→/g, '-').replace(/[^\p{L}\p{N} _.-]/gu, '').replace(/\s+/g, ' ').trim() || 'trasa') + '.gpx';
 async function shareFiles(files, title) {
   // Na iPhonie "Udostępnij" pozwala wysłać pliki prosto do OsmAnd; gdzie się nie da — pobieramy.
   if (navigator.canShare && navigator.canShare({ files })) {
-    try { await navigator.share({ files, title }); return; }
-    catch (e) { if (e.name === 'AbortError') return; }
+    try { await navigator.share({ files, title }); return true; }
+    catch (e) { if (e.name === 'AbortError') return false; } // użytkownik zamknął okno udostępniania
   }
   for (const f of files) {
     const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     await new Promise(r => setTimeout(r, 400));
   }
+  return true;
 }
 const gpxFile = (label, pts, wpts = []) => new File([writeGpx(label, pts, wpts)], fileName(label), { type: 'application/gpx+xml' });
-const fuelWpts = () => state.fuel.map(s => ({ lat: s.lat, lon: s.lon, name: 'Stacja: ' + s.name }));
+// Punkty w pliku GPX: stacje, miejsca z gwiazdką, noclegi i końce dni bez noclegu.
+const extraWpts = r => [...state.fuel.map(s => ({ lat: s.lat, lon: s.lon, name: 'Stacja: ' + s.name })), ...r.marks,
+  ...schedule(r).ends.slice(0, -1).map((e, i) => { const b = state.trip.lodging[i], p = b ? [b.lat, b.lon] : G.pointAt(r.pts, r.cum, e); return { lat: p[0], lon: p[1], name: b ? `Nocleg ${i + 1}: ${b.name}` : `Koniec dnia ${i + 1}` }; })];
+const near = (pts, w) => G.nearestOnLine(G.simplify(pts, 30), [w.lat, w.lon]).d < 10000;
 
 $('gpxExport').onclick = () => busy($('gpxExport'), async () => {
   const r = needRoute(), label = exportLabel(r);
-  await shareFiles([gpxFile(label, r.pts, fuelWpts())], r.name);
+  await shareFiles([gpxFile(label, r.pts, extraWpts(r))], r.name);
 });
 // W częściach: dojazd (asfalt przed pierwszym terenem), środek (teren + zjazdy), powrót (asfalt po terenie).
-// Każda część to osobny plik, więc żaden nie przejeżdża dwa razy tej samej drogi.
+// Uwaga: część ze „Zjazdem” (np. na stację) nadal ma krótki odcinek przejeżdżany tam i z powrotem.
+$('gpxExportDays').onclick = () => busy($('gpxExportDays'), async () => {
+  const r = needRoute(), { ends } = schedule(r), w = extraWpts(r);
+  await shareFiles(ends.map((e, i) => { const pts = G.cut(r.pts, r.cum, i ? ends[i - 1] : 0, e); return gpxFile(exportLabel(r, `dzień ${i + 1}`), pts, w.filter(x => near(pts, x))); }), r.name);
+});
 $('gpxExportParts').onclick = () => busy($('gpxExportParts'), async () => {
   const r = needRoute(), segs = r.segments;
   const firstT = segs.findIndex(s => s.type === 'track');
@@ -998,29 +1337,10 @@ $('gpxExportParts').onclick = () => busy($('gpxExportParts'), async () => {
     { name: '2 teren', segs: segs.slice(firstT, lastT + 1) },
     { name: '3 powrót', segs: segs.slice(lastT + 1) },
   ].filter(g => g.segs.length);
-  const files = groups.map(g => gpxFile(exportLabel(r, g.name), G.composeSegments(g.segs).pts, g.name.includes('teren') ? fuelWpts() : []));
+  const files = groups.map(g => gpxFile(exportLabel(r, g.name), G.composeSegments(g.segs).pts, g.name.includes('teren') ? extraWpts(r) : []));
   await shareFiles(files, r.name);
   toast(`Wysłano ${files.length} pliki. W OsmAnd jedź po kolei: ${groups.map(g => g.name.slice(2)).join(', ')}.`, 5000);
 });
-$('saveBtn').onclick = () => busy($('saveBtn'), async () => {
-  const r = needRoute();
-  await saveRoute({ id: Date.now(), name: r.name, pts: r.pts, segments: r.segments, offroad: r.offroad, source: r.source, saved: new Date().toISOString() });
-  toast('Zapisano w telefonie.'); renderSaved();
-});
-async function renderSaved() {
-  let list = [];
-  try { list = await listRoutes(); } catch { }
-  list.sort((a, b) => b.id - a.id);
-  $('savedList').innerHTML = list.map(r => `<li><span class="grow">${esc(r.name)}<div class="sub">${G.km(G.length(r.pts))} km, zapisana ${new Date(r.saved).toLocaleDateString('pl-PL')}</div></span>
-    <button class="secondary" data-load="${r.id}">Otwórz</button><button class="ghost" data-rm="${r.id}" aria-label="usuń trasę">✕</button></li>`).join('') || '<li class="sub">Tu pojawią się trasy zapisane przyciskiem „Zapisz trasę”.</li>';
-  $('savedList').onclick = async e => {
-    const bt = e.target.closest('button'); if (!bt) return;
-    const l = bt.dataset.load, d = bt.dataset.rm;
-    if (l) { const r = list.find(x => x.id == l); layers.candidates.clearLayers(); state.history = []; setRoute({ ...r }); setSheet('min'); }
-    if (d && confirm('Usunąć tę trasę z telefonu?')) { await deleteRoute(+d); renderSaved(); }
-  };
-}
-
 // ---------------- AI ----------------
 const AI_SYSTEM = `Jesteś asystentem planowania wycieczek motocyklowych w Polsce i Europie.
 Motocykl: Triumph Tiger Explorer XCx (2017), 1215 cm³, zbiornik 20 l, opony 70/30 (szosa/teren).
@@ -1062,6 +1382,7 @@ $('aiReview').onclick = () => busy($('aiReview'), async () => {
     zasieg_km: +rangeKm().toFixed(0),
     pogoda: state.weather.filter(w => w.ok).map(w => ({ km: +(w.m / 1000).toFixed(0), godz: fmtTime(w.t, true), temp: Math.round(w.temp), opad_mm: w.rain, szansa_opadu: w.prob, porywy: Math.round(w.gust), opis: S.wmo(w.code)[1] })),
     stacje_km: state.fuel.map(f => +f.km.toFixed(0)),
+    nawierzchnia_km: r.surface ? Object.fromEntries(Object.entries(r.surface.totals).map(([k, v]) => [k, +(v / 1000).toFixed(1)])) : 'nie sprawdzono', dni: state.trip.days,
     pogoda_sprawdzona: state.weather.length > 0, stacje_sprawdzone: state.fuel.length > 0
   };
   const q = $('aiPrompt').value.trim();
@@ -1072,7 +1393,7 @@ Odpowiedz w punktach: 1) największe ryzyka (pogoda, paliwo, czas, zmrok), 2) ko
 });
 
 // ---------------- USTAWIENIA ----------------
-const SETTING_KEYS = ['theme', 'maxDetour', 'variants', 'speedRoad', 'speedOff', 'tank', 'consumption', 'reserve', 'fuelRadius', 'weatherStepKm', 'gmSegKm', 'gmPerSeg', 'apiKey', 'model'];
+const SETTING_KEYS = ['theme', 'maxDetour', 'variants', 'speedRoad', 'speedOff', 'tank', 'consumption', 'reserve', 'fuelRadius', 'placeRadius', 'weatherStepKm', 'gmSegKm', 'gmPerSeg', 'apiKey', 'model'];
 function renderSettings() {
   SETTING_KEYS.forEach(k => $('s-' + k).value = state.settings[k]);
   $('rangeInfo').innerHTML = `Zasięg do rezerwy: <b>${rangeKm().toFixed(0)} km</b> (zbiornik ${state.settings.tank} l, rezerwa ${state.settings.reserve} l, spalanie ${state.settings.consumption} l/100 km).`;
@@ -1083,14 +1404,23 @@ $('saveSettings').onclick = () => {
     state.settings[k] = el.type === 'number' ? (parseFloat(el.value) || state.settings[k]) : el.value.trim();
   });
   state.settings.gmPerSeg = Math.max(1, Math.min(9, Math.round(state.settings.gmPerSeg)));
-  saveSettings(state.settings); renderSettings(); renderSummary(); applyTheme(); toast('Zapisano ustawienia.');
+  saveSettings(state.settings); state.wxCache = null; renderSettings(); renderSummary(); renderWhen(); applyTheme(); toast('Zapisano ustawienia.');
 };
 $('ver').textContent = VERSION;
 
 // ---------------- START ----------------
 applyTheme(); syncModeButtons();
 renderWaypoints();
-listLayers().then(l => { state.layers = l || []; drawLayers(); }).catch(err => console.warn('warstwy:', err));
+const reloadLayers = () => listLayers().then(l => { state.layers = l || []; drawLayers(); }).catch(err => console.warn('warstwy:', err));
+reloadLayers();
+library = initLibrary({ $, esc, ic, busy, toast, state, shareFiles, applyTheme, reloadLayers,
+  openRoute(r) {
+    layers.candidates.clearLayers(); state.candidates = []; $('candidates').innerHTML = '';
+    if (r.depart && new Date(r.depart) > new Date()) $('depart').value = $('depart2').value = r.depart; // miniony termin pomijamy
+    setRoute({ ...r, trip: r.trip || undefined }); setSheet('min');
+  } });
+wideQuery.addEventListener?.('change', () => { updateControlsOffset(); map.invalidateSize(); });
+renderWhen(); renderPlaces(); library.fromHash();
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(err => console.warn('SW:', err));
 }

@@ -290,8 +290,11 @@ export function composeSegments(segs) {
 // Dzieli listę odcinków w miejscu `m` metrów od startu → [przed, po].
 export function splitSegmentsAt(segs, m) {
   const before = [], after = [];
-  let acc = 0;
+  let acc = 0, prev = null;
   for (const s of segs) {
+    // przerwa między odcinkami (≥ 30 m) liczy się do kilometrażu tak samo jak w composeSegments
+    if (prev && s.pts?.length) { const gap = dist(prev, s.pts[0]); if (gap >= 30) acc += gap; }
+    if (s.pts?.length) prev = s.pts[s.pts.length - 1];
     const L = length(s.pts);
     if (acc + L <= m) before.push(s);
     else if (acc >= m) after.push(s);
@@ -386,4 +389,76 @@ export function repeatedStretches(pts, minKm = 0.5) {
     if (last && m - last.to <= 300) last.to = m; else out.push({ from: m, to: m });
   }
   return out.filter(r => (r.to - r.from) / 1000 >= minKm).map(r => ({ fromKm: r.from / 1000, toKm: r.to / 1000 }));
+}
+
+// ---------------- PRZECIĄGANIE TRASY I PĘTLE ----------------
+// Punkt odległy o `d` metrów od p w kierunku `brg` (stopnie, 0 = północ).
+export function destination(p, brg, d) {
+  const a = d / R, b = rad(brg), la = rad(p[0]), lo = rad(p[1]);
+  const la2 = Math.asin(Math.sin(la) * Math.cos(a) + Math.cos(la) * Math.sin(a) * Math.cos(b));
+  const lo2 = lo + Math.atan2(Math.sin(b) * Math.sin(a) * Math.cos(la), Math.cos(a) - Math.sin(la) * Math.sin(la2));
+  return [deg(la2), deg(lo2)];
+}
+
+// Trasa przez punkty pośrednie potrafi wjechać w ślepą drogę i zawrócić. Znamy długości
+// odcinków między punktami (`legs`, metry), więc tniemy w tych miejscach i usuwamy nawroty.
+export function cleanVias(pts, legs, maxLen = 6000) {
+  if (!legs || legs.length < 2) return pts;
+  const cum = cumulative(pts), total = cum[cum.length - 1], sum = legs.reduce((a, b) => a + b, 0) || 1;
+  const parts = []; let from = 0, acc = 0;
+  for (let k = 0; k < legs.length; k++) {
+    acc += legs[k];
+    const to = k === legs.length - 1 ? total : acc / sum * total;
+    if (to - from > 1) parts.push(slice(pts, from / 1000, to / 1000));
+    from = to;
+  }
+  let out = parts[0] || pts;
+  for (let k = 1; k < parts.length; k++) {
+    const r = joinSpur(out, parts[k], maxLen);
+    out = r.a.concat(dist(r.a[r.a.length - 1], r.b[0]) < 1 ? r.b.slice(1) : r.b);
+  }
+  return out;
+}
+
+// Pętla o zadanej długości: stawiamy punkty na okręgu, który przechodzi przez start,
+// a środek ma w wybranym kierunku. Drogi są dłuższe niż łuk okręgu ok. 1,35 raza,
+// dlatego obwód bierzemy odpowiednio mniejszy (potem `scale` poprawia go po pierwszym pomiarze).
+export function loopPoints(start, targetM, brg, rand, scale = 1) {
+  const radius = targetM / 1.35 / (2 * Math.PI) * scale;
+  const center = destination(start, brg, radius);
+  const n = targetM < 120000 ? 3 : targetM < 300000 ? 4 : 5;
+  const dir = rand() < 0.5 ? 1 : -1;
+  const mid = [];
+  for (let j = 1; j <= n; j++) {
+    const ang = brg + 180 + dir * (j * 360 / (n + 1) + (rand() - 0.5) * 24);
+    mid.push(destination(center, ang, radius * (0.85 + rand() * 0.3)));
+  }
+  return [start, ...mid, start];
+}
+
+// Fragment trasy, który przeliczamy po przeciągnięciu: im dalej odciągnięto linię,
+// tym większe okno, ale nigdy poza odcinek [from, to]. Reszta trasy zostaje bez zmian.
+export function dragWindow(m, pullM, from, to) {
+  const half = Math.min(40000, Math.max(3000, pullM * 1.6 + 1500));
+  return [Math.max(from, m - half), Math.min(to, m + half)];
+}
+
+// Jaka część linii a biegnie po linii b (0–1), z dokładnością ok. 100 m.
+export function sharedWith(a, b) {
+  const cell = (y, x) => `${y}:${x}`, set = new Set();
+  for (const { p } of sampleEvery(b, 60)) {
+    const y = Math.round(p[0] * 1100), x = Math.round(p[1] * 700);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) set.add(cell(y + i, x + j));
+  }
+  const s = sampleEvery(a, 100);
+  return s.filter(({ p }) => set.has(cell(Math.round(p[0] * 1100), Math.round(p[1] * 700)))).length / s.length;
+}
+
+// Wycięcie fragmentu od a do b metrów, gdy mamy już policzone `cum` — bez liczenia odległości od nowa.
+export function cut(pts, cum, a, b) {
+  const out = [pointAt(pts, cum, a)];
+  let lo = 0, hi = pts.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (cum[mid] <= a) lo = mid + 1; else hi = mid; }
+  for (let i = lo; i < pts.length && cum[i] < b; i++) out.push(pts[i]);
+  out.push(pointAt(pts, cum, b));
+  return out;
 }

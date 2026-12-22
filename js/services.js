@@ -48,6 +48,7 @@ export async function osrmRoute(waypoints, { alternatives = false, exclude = nul
   return j.routes.map((r, i) => ({
     pts: r.geometry.coordinates.map(c => [c[1], c[0]]),
     distance: r.distance, duration: r.duration,
+    legs: r.legs?.map(l => l.distance), // długości odcinków między punktami pośrednimi
     source: `OSRM${exclude ? ' bez autostrad' : ''}${i ? ' wariant ' + (i + 1) : ''}`
   }));
 }
@@ -77,32 +78,31 @@ export async function geocode(text) {
 }
 
 // ---------- Open-Meteo (pogoda) ----------
-// points: [{p:[lat,lon], t: czas uniksowy w sekundach}] → zwraca prognozę dla godziny przejazdu.
-export async function weatherAlong(points) {
+// Serwer zwraca dla każdego punktu CAŁĄ prognozę godzinową na 16 dni. Zapamiętujemy ją,
+// dlatego porównanie wielu godzin wyjazdu nie wymaga żadnych dodatkowych zapytań.
+export async function weatherRaw(points) {
   const out = [];
   for (let i = 0; i < points.length; i += 50) { // po 50 lokalizacji w jednym zapytaniu
     const chunk = points.slice(i, i + 50);
     const q = new URLSearchParams({
-      latitude: chunk.map(o => o.p[0].toFixed(4)).join(','),
-      longitude: chunk.map(o => o.p[1].toFixed(4)).join(','),
+      latitude: chunk.map(p => p[0].toFixed(4)).join(','),
+      longitude: chunk.map(p => p[1].toFixed(4)).join(','),
       hourly: 'temperature_2m,precipitation,precipitation_probability,weather_code,wind_speed_10m,wind_gusts_10m',
       timeformat: 'unixtime', timezone: 'auto', forecast_days: '16', wind_speed_unit: 'kmh'
     });
-    let j = await getJson(`https://api.open-meteo.com/v1/forecast?${q}`);
-    if (!Array.isArray(j)) j = [j];
-    j.forEach((loc, k) => {
-      const h = loc.hourly, want = chunk[k].t;
-      let best = -1, bd = Infinity;
-      h.time.forEach((tt, idx) => { const d = Math.abs(tt - want); if (d < bd) { bd = d; best = idx; } });
-      const inRange = bd <= 3600;
-      out.push({
-        ...chunk[k], ok: inRange,
-        temp: h.temperature_2m[best], rain: h.precipitation[best], prob: h.precipitation_probability[best],
-        code: h.weather_code[best], wind: h.wind_speed_10m[best], gust: h.wind_gusts_10m[best]
-      });
-    });
+    const j = await getJson(`https://api.open-meteo.com/v1/forecast?${q}`);
+    (Array.isArray(j) ? j : [j]).forEach(loc => out.push(loc.hourly));
   }
   return out;
+}
+// Prognoza dla najbliższej pełnej godziny; ok = false, gdy termin jest poza prognozą.
+export function pickHour(h, t) {
+  const i = Math.max(0, Math.min(h.time.length - 1, Math.round((t - h.time[0]) / 3600)));
+  return {
+    ok: Math.abs(h.time[i] - t) <= 3600 && h.temperature_2m[i] != null,
+    temp: h.temperature_2m[i], rain: h.precipitation[i], prob: h.precipitation_probability[i],
+    code: h.weather_code[i], wind: h.wind_speed_10m[i], gust: h.wind_gusts_10m[i]
+  };
 }
 
 // Kody pogody WMO → opis po polsku + ikona.
@@ -196,6 +196,56 @@ export async function fuelAlong(linePts, radius = 1500) {
   }
   const uniq = new Map(stations.map(x => [x.id, x]));
   return { stations: [...uniq.values()], source, note };
+}
+
+// ---------- Miejsca po drodze ----------
+export const PLACE_CATS = {
+  food: { label: 'Jedzenie', icon: 'food', q: ['["amenity"~"^(restaurant|cafe|fast_food|biergarten)$"]'] },
+  view: { label: 'Widoki', icon: 'view', q: ['["tourism"="viewpoint"]', '["man_made"="tower"]["tower:type"="observation"]'] },
+  sight: { label: 'Atrakcje', icon: 'sight', q: ['["tourism"~"^(attraction|museum)$"]', '["historic"~"^(castle|ruins|fort|monastery)$"]'] },
+  rest: { label: 'Odpoczynek', icon: 'rest', q: ['["tourism"="picnic_site"]', '["leisure"="picnic_table"]', '["amenity"="shelter"]["shelter_type"!="public_transport"]'] },
+  camp: { label: 'Kempingi', icon: 'tent', q: ['["tourism"="camp_site"]'] },
+  moto: { label: 'Serwis moto', icon: 'gear', q: ['["shop"~"^(motorcycle|motorcycle_repair)$"]'] },
+};
+const KIND_PL = { restaurant: 'restauracja', cafe: 'kawiarnia', fast_food: 'bar', biergarten: 'ogródek', viewpoint: 'punkt widokowy', tower: 'wieża widokowa',
+  attraction: 'atrakcja', museum: 'muzeum', castle: 'zamek', ruins: 'ruiny', fort: 'fort', monastery: 'klasztor', picnic_site: 'miejsce piknikowe', picnic_table: 'stół',
+  shelter: 'wiata', camp_site: 'kemping', motorcycle: 'salon/serwis', motorcycle_repair: 'serwis', hotel: 'hotel', guest_house: 'pensjonat', hostel: 'hostel',
+  motel: 'motel', chalet: 'domki', apartment: 'apartament' };
+function toPlace(el, cat) {
+  const t = el.tags || {};
+  const kind = KIND_PL[t.tourism] || KIND_PL[t.amenity] || KIND_PL[t.historic] || KIND_PL[t.leisure] || KIND_PL[t.shop] || KIND_PL[t.man_made] || '';
+  const web = t.website || t['contact:website'] || '';
+  return { id: el.type + el.id, cat, lat: el.lat ?? el.center?.lat, lon: el.lon ?? el.center?.lon, name: t.name || kind || 'miejsce', kind, named: !!t.name,
+    hours: t.opening_hours || '', phone: t.phone || t['contact:phone'] || '', web: /^https?:\/\//i.test(web) ? web : '' };
+}
+export async function placesAlong(linePts, radius, cat) {
+  const boxes = routeBoxes(linePts, radius, 30), out = new Map();
+  for (let i = 0; i < boxes.length; i += 20) {
+    const body = boxes.slice(i, i + 20).flatMap(b => PLACE_CATS[cat].q.map(f => `nwr${f}(${b.map(v => v.toFixed(4)).join(',')});`)).join('');
+    const r = await overpassQuery(`[out:json][timeout:30];(${body});out center tags;`);
+    r.elements.map(el => toPlace(el, cat)).filter(p => p.lat != null).forEach(p => out.set(p.id, p));
+  }
+  return [...out.values()];
+}
+export async function lodgingNear(p, radius = 8000) {
+  const r = await overpassQuery(`[out:json][timeout:30];nwr["tourism"~"^(hotel|guest_house|hostel|motel|camp_site|chalet|apartment)$"](around:${radius},${p[0].toFixed(5)},${p[1].toFixed(5)});out center tags;`);
+  return r.elements.map(el => toPlace(el, 'bed')).filter(x => x.lat != null);
+}
+
+// ---------- Drogi pod trasą (nawierzchnia) ----------
+// Pytamy o drogi do 18 m od linii trasy, po kawałkach ok. 25 km, żeby serwer zdążył odpowiedzieć.
+export async function waysAlong(parts, progress) {
+  const ways = new Map(); let failed = 0, err = null;
+  for (let i = 0; i < parts.length; i++) {
+    progress?.(i + 1, parts.length);
+    const line = parts[i].map(p => `${p[0].toFixed(5)},${p[1].toFixed(5)}`).join(',');
+    try {
+      const r = await overpassQuery(`[out:json][timeout:30];way["highway"]["highway"!~"^(steps|proposed|construction|platform|corridor)$"](around:18,${line});out tags geom;`);
+      r.elements.forEach(w => w.geometry && ways.set(w.id, { tags: w.tags || {}, pts: w.geometry.filter(Boolean).map(g => [g.lat, g.lon]) }));
+    } catch (e) { failed++; err = e; }
+  }
+  if (failed === parts.length) throw err;
+  return { ways: [...ways.values()], failed };
 }
 
 // ---------- Claude (asystent AI) ----------

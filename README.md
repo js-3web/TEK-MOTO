@@ -4,17 +4,19 @@ Prywatna aplikacja webowa (PWA) do planowania wyjazdów motocyklem. Działa na i
 
 **Nawigacja w trakcie jazdy odbywa się w innych aplikacjach:** OsmAnd (teren, ślady GPX, CarPlay) albo Google Maps (asfalt, CarPlay). TEK-MOTO służy do przygotowania trasy.
 
-## Co potrafi (wersja 0.5)
+## Co potrafi (wersja 0.7)
 
 | Zakładka | Funkcja |
 |---|---|
-| 🧭 Plan | Punkty z wyszukiwarki, dotknięcia mapy albo GPS; trasa **szybka**, **kręta** (najlepszy z wariantów OSRM i BRouter) lub **bardzo kręta** (dodatkowo ~10 objazdów bocznymi drogami, wybór wg liczby łuków na km) |
-| 🏕️ TET/RATS | Pliki TET i RATS wczytane raz zostają w telefonie jako warstwy na mapie (TET żółty, RATS zielony). Stuknięcie śladu: jedź stąd do końca lub do początku, cały ślad albo wyznacz dojazd z Twojej pozycji. Jest też jednorazowy import innego GPX |
-| ✏️ Edytor (w zakładce TET/RATS) | Trasa składa się z odcinków: teren (żółty) i asfalt (pomarańczowy). Możesz dodać dojazd i powrót asfaltem, zjazd na stację lub do punktu z powrotem w to samo miejsce, wyciąć odcinek dwoma stuknięciami na mapie i ominąć fragment asfaltem. Jest „Cofnij”. Pogoda i stacje działają od razu w tej zakładce |
-| 🌦️ Pogoda | Prognoza na **godzinę przejazdu** w punktach co 25 km: opady, porywy, temperatura i ostrzeżenia |
-| ⛽ Paliwo | Stacje z OpenStreetMap wzdłuż trasy, miejsca tankowania przy zasięgu z ustawień, ostrzeżenie o dziurach |
-| 📤 Eksport | GPX do OsmAnd (przez „Udostępnij”), linki do Google Maps dzielone na odcinki, zapis tras w telefonie |
-| 🤖 AI | Claude planuje trasę z opisu i ocenia przygotowany plan (pogoda, paliwo, czas). Wymaga własnego klucza API |
+| Plan | **Trasa do celu** (szybka, kręta, bardzo kręta) albo **losowa pętla** o zadanej długości i kierunku. Linię trasy można przytrzymać i przeciągnąć na inną drogę. Sprawdzanie nawierzchni i możliwych zakazów wjazdu |
+| Teren | Ślady TET i RATS zapisane w telefonie, edytor odcinków: dojazd, powrót inną drogą, zjazd na stację, wycinanie, omijanie asfaltem, cofanie |
+| Termin | Pogoda na godzinę przejazdu, podpowiedź najlepszego dnia i godziny wyjazdu, zachód słońca, podział na dni z noclegami |
+| Po drodze | Stacje i plan tankowania, jedzenie, widoki, atrakcje, odpoczynek, kempingi, serwisy moto |
+| Eksport | Jeden plik GPX do OsmAnd (z punktami: stacje, noclegi, wybrane miejsca), linki do Google Maps |
+| Trasy | Foldery, notatki, „przejechana”, kopia zapasowa do pliku, przesyłanie trasy kodami QR lub linkiem |
+| Więcej | Asystent AI (własny klucz) i ustawienia |
+
+Na szerokim ekranie (od 900 px) panel stoi z lewej strony, więc wygodnie planuje się na laptopie.
 
 ## Instalacja na iPhonie
 
@@ -42,9 +44,14 @@ js/geo.js             matematyka: odległości, krętość, upraszczanie linii, 
 js/gpx.js             czytanie i zapis plików GPX (to zwykły XML)
 js/gmaps.js           budowa linków do Google Maps (limit 9 punktów na link)
 js/services.js        zapytania do usług: trasy, wyszukiwarka, pogoda, stacje, Claude
+js/time.js            słońce, podział na dni, ocena godziny wyjazdu
+js/surface.js         nawierzchnia: dopasowanie trasy do dróg z OpenStreetMap
+js/share.js           pakowanie trasy do linku i kodów QR
+js/library.js         zakładka Trasy: zapisane trasy, kopia, wysyłanie i skanowanie
 js/store.js           zapis ustawień (localStorage) oraz tras i warstw TET/RATS (IndexedDB) w telefonie
 sw.js                 service worker: aplikacja otwiera się także bez internetu
 manifest.webmanifest  opis aplikacji dla telefonu (nazwa, ikona, kolory)
+vendor/qr/            kody QR: qrcode-generator (MIT), jsQR (Apache 2.0)
 vendor/leaflet/       biblioteka map Leaflet 1.9.4 (licencja BSD-2)
 tests/                testy matematyki: npm test
 ```
@@ -55,6 +62,12 @@ punkty → `services.js` pyta OSRM i BRouter → kilka wariantów → `geo.js` l
 **Jak działa „bardzo kręta”:** `geo.js → detourVariant` stawia punkty z boku prostej między Twoimi punktami (losowo w lewo lub w prawo, 12–24% długości odcinka). OSRM wyznacza trasę przez nie z pominięciem autostrad. `bendiness` liczy sumę łagodnych łuków na km, pomijając skręty na skrzyżowaniach, a `selfOverlap` odrzuca warianty z jazdą tam i z powrotem.
 
 **Jak działa edytor:** `geo.js → composeSegments / splitSegmentsAt / sliceSegments` operują na liście odcinków `{type, name, pts}`. Każda edycja w `app.js → editRoute` tworzy nową listę, a poprzednią odkłada na stos `state.history`. Na tym polega „Cofnij”. Czas przejazdu liczy `timeAt` osobno dla asfaltu i terenu.
+
+**Jak działa przeciąganie trasy:** `app.js → lineDrag` łapie palec (przytrzymanie 0,3 s) lub mysz, a `dragRoute` przelicza tylko okolicę złapanego miejsca (`geo.js → dragWindow`). Reszta trasy zostaje bez zmian.
+
+**Jak działa nawierzchnia:** `services.js → waysAlong` pobiera drogi leżące do 18 m od trasy, a `surface.js → matchSurface` co 50 m wybiera tę, która biegnie w tym samym kierunku. Tagi OSM (`surface`, `tracktype`, `motor_vehicle`) zamienia na grupy i ostrzeżenia.
+
+**Ćwiczenie 2:** w `js/time.js`, w funkcji `penalty`, zmień próg temperatury `w.temp < 8` na `< 12` i zobacz, jak zmienią się oceny w „Kiedy najlepiej jechać?”.
 
 **Ćwiczenie na początek:** w `js/geo.js`, w funkcji `bendiness`, zmień próg `Math.abs(win) > 55` na `> 90` i sprawdź, jak zmieni się wynik tej samej trasy (zaczną się liczyć ostre skręty).
 

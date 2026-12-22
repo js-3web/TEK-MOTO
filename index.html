@@ -42,6 +42,19 @@
       <symbol id="i-map" viewBox="0 0 24 24"><path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></symbol>
       <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l5 5v13H6z"/><path d="M14 3v5h5"/></symbol>
       <symbol id="i-chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+      <symbol id="i-food" viewBox="0 0 24 24"><path d="M7 3v18M4 3v5a3 3 0 0 0 6 0V3"/><path d="M17 21V3c-2.5 1.500-3.500 4.500-3.500 9H17"/></symbol>
+      <symbol id="i-view" viewBox="0 0 24 24"><path d="M2 12s3.600-7 10-7 10 7 10 7-3.600 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+      <symbol id="i-sight" viewBox="0 0 24 24"><path d="M4 21V9h3V6h3v3h4V6h3v3h3v12z"/><path d="M10 21v-5a2 2 0 0 1 4 0v5"/></symbol>
+      <symbol id="i-rest" viewBox="0 0 24 24"><path d="M3 10h18M6 10l-2 10M18 10l2 10M2 15h20M8 5h8"/></symbol>
+      <symbol id="i-tent" viewBox="0 0 24 24"><path d="M12 4L3 20h18z"/><path d="M12 11l-4 9M12 11l4 9"/></symbol>
+      <symbol id="i-bed" viewBox="0 0 24 24"><path d="M3 19V6M3 16h18v3M21 16v-3a3 3 0 0 0-3-3h-7v6"/><circle cx="7" cy="12" r="2"/></symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.500A8.500 8.500 0 0 1 9.500 4 8.500 8.500 0 1 0 20 14.500z"/></symbol>
+      <symbol id="i-qr" viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 14h2M14 18v2h2M18 18h2v2"/></symbol>
+      <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 7h4l2-3h4l2 3h4v13H4z"/><circle cx="12" cy="13" r="4"/></symbol>
+      <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-5.700-5.700L12 7"/><path d="M14 10a4 4 0 0 0-6-.5l-3 3a4 4 0 0 0 5.700 5.700L12 17"/></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z"/></symbol>
+      <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3l2.700 5.800 6.300.8-4.600 4.400 1.200 6.300L12 17.200 6.400 20.300l1.200-6.300L3 9.600l6.300-.8z"/></symbol>
+      <symbol id="i-ground" viewBox="0 0 24 24"><path d="M3 8h18M3 13h18"/><path d="M6 17.500h.01M11 17h.01M16 18h.01M8 21h.01M14 21h.01M19 21h.01"/></symbol>
     </defs>
   </svg>
 
@@ -51,6 +64,7 @@
   <header id="summary" class="hidden">
     <div class="trip-head">
       <div id="sumName">—</div>
+      <button id="sumUndo" class="iconbtn hidden" aria-label="Cofnij ostatnią zmianę trasy"><svg class="ic"><use href="#i-undo"/></svg></button>
       <button id="sumToggle" class="iconbtn" aria-label="Pokaż lub ukryj profil trasy" aria-expanded="true"><svg class="ic"><use href="#i-chev"/></svg></button>
     </div>
     <div id="sumStats" class="stats"></div>
@@ -67,14 +81,18 @@
     <nav id="tabs">
       <button data-tab="plan" class="active"><svg class="ic"><use href="#i-route"/></svg><span>Plan</span></button>
       <button data-tab="gpx"><svg class="ic"><use href="#i-trail"/></svg><span>Teren</span></button>
-      <button data-tab="weather"><svg class="ic"><use href="#i-weather"/></svg><span>Pogoda</span></button>
-      <button data-tab="fuel"><svg class="ic"><use href="#i-fuel"/></svg><span>Paliwo</span></button>
+      <button data-tab="weather"><svg class="ic"><use href="#i-weather"/></svg><span>Termin</span></button>
+      <button data-tab="fuel"><svg class="ic"><use href="#i-fuel"/></svg><span>Po drodze</span></button>
       <button data-tab="export"><svg class="ic"><use href="#i-export"/></svg><span>Eksport</span></button>
-      <button data-tab="ai"><svg class="ic"><use href="#i-ai"/></svg><span>AI</span></button>
-      <button data-tab="settings"><svg class="ic"><use href="#i-gear"/></svg><span>Opcje</span></button>
+      <button data-tab="lib"><svg class="ic"><use href="#i-folder"/></svg><span>Trasy</span></button>
+      <button data-tab="settings"><svg class="ic"><use href="#i-gear"/></svg><span>Więcej</span></button>
     </nav>
 
     <div class="tab active" id="tab-plan">
+      <div class="seg-control two" role="radiogroup" aria-label="Co planujesz">
+        <button data-plan="route" role="radio" class="on">Trasa do celu</button>
+        <button data-plan="loop" role="radio">Losowa pętla</button>
+      </div>
       <div class="searchbar">
         <svg class="ic"><use href="#i-search"/></svg>
         <input id="search" type="search" placeholder="Dokąd? np. Krasnobród" autocomplete="off" enterkeyhint="search">
@@ -88,7 +106,15 @@
       </div>
       <ol id="wpList" class="list wp"></ol>
       <label class="toggle"><input type="checkbox" id="tapAdd" checked> Dodawaj punkty stuknięciem mapy</label>
-      <div class="seg-control" role="radiogroup" aria-label="Rodzaj trasy">
+      <div id="loopBox" class="hidden">
+        <p class="hint">Start to pierwszy punkt z listy. Gdy lista jest pusta, startujesz z miejsca, w którym jesteś.</p>
+        <div class="pair">
+          <label>Długość (km)<input id="loopKm" type="number" min="30" max="600" step="10" value="200" inputmode="numeric"></label>
+          <label>Kierunek<select id="loopDir"><option value="">dowolny</option><option value="0">na północ</option><option value="45">na północny wschód</option><option value="90">na wschód</option><option value="135">na południowy wschód</option><option value="180">na południe</option><option value="225">na południowy zachód</option><option value="270">na zachód</option><option value="315">na północny zachód</option></select></label>
+        </div>
+        <button id="loopGen" class="primary wide"><svg class="ic"><use href="#i-loop"/></svg>Zaproponuj 3 pętle</button>
+      </div>
+      <div class="seg-control" id="modeBox" role="radiogroup" aria-label="Rodzaj trasy">
         <select id="mode" class="visually-hidden" tabindex="-1" aria-hidden="true">
           <option value="fast">Szybka</option>
           <option value="curvy">Kręta</option>
@@ -100,6 +126,8 @@
       </div>
       <button id="routeBtn" class="primary wide">Wyznacz trasę</button>
       <ul id="candidates" class="list cards"></ul>
+      <div class="surfBox hidden"><button class="secondary wide surfBtn"><svg class="ic"><use href="#i-ground"/></svg>Sprawdź nawierzchnię</button><div class="surfOut"></div></div>
+      <p id="dragHint" class="hint hidden">Chcesz jechać inną drogą? Przytrzymaj linię trasy na mapie i przeciągnij ją w to miejsce. Myszą wystarczy złapać i pociągnąć.</p>
       <details class="howto"><summary>Jak działa trasa kręta?</summary>
         <p>„Kręta” porównuje warianty z dwóch silników tras. „Bardzo kręta” sprawdza dodatkowo kilka objazdów bocznymi drogami i wybiera ten z największą liczbą łuków na kilometr. Skręty na skrzyżowaniach się nie liczą, a nawroty i trasy dłuższe niż limit z Opcji są odrzucane. Przerywane linie na mapie to pozostałe warianty — stuknij jedną, żeby ją wybrać.</p>
       </details>
@@ -125,10 +153,11 @@
           <button id="editWeather" class="secondary"><svg class="ic"><use href="#i-weather"/></svg>Pogoda</button>
           <button id="editFuel" class="secondary"><svg class="ic"><use href="#i-fuel"/></svg>Stacje</button>
         </div>
+        <div class="surfBox"><button class="secondary wide surfBtn"><svg class="ic"><use href="#i-ground"/></svg>Sprawdź nawierzchnię</button><div class="surfOut"></div></div>
         <div id="editInfo"></div>
         <button id="editExport" class="primary wide"><svg class="ic"><use href="#i-export"/></svg>Dalej: wyślij do OsmAnd</button>
         <details class="howto"><summary>Jak edytować trasę?</summary>
-          <p>Ochra na mapie to teren, czerwień to asfalt. „Wytnij” i „Omiń” — stuknij dwa miejsca na trasie. „Zjazd” prowadzi do stacji lub punktu i wraca w to samo miejsce trasy. Każdą zmianę możesz cofnąć.</p>
+          <p>Ochra na mapie to teren, czerwień to asfalt. „Wytnij” i „Omiń” — stuknij dwa miejsca na trasie. Asfalt możesz też przytrzymać na mapie i przeciągnąć na inną drogę. „Zjazd” prowadzi do stacji lub punktu i wraca w to samo miejsce trasy. „Powrót” szuka innej drogi niż dojazd. Każdą zmianę możesz cofnąć.</p>
         </details>
       </div>
       <div class="section-head"><h3>Ślady TET i RATS</h3></div>
@@ -165,38 +194,79 @@
     </div>
 
     <div class="tab" id="tab-weather">
-      <label class="inline">Start <input id="depart" type="datetime-local"></label>
-      <button id="weatherBtn" class="primary wide"><svg class="ic"><use href="#i-weather"/></svg>Sprawdź pogodę na trasie</button>
+      <label class="inline">Wyjazd <input id="depart" type="datetime-local"></label>
+      <div id="sunOut"></div>
+      <div class="pair">
+        <button id="weatherBtn" class="primary"><svg class="ic"><use href="#i-weather"/></svg>Pogoda na trasie</button>
+        <button id="bestBtn" class="secondary">Kiedy najlepiej jechać?</button>
+      </div>
+      <div id="bestOut"></div>
       <div id="weatherOut"></div>
-      <p class="hint">Prognoza na godzinę, o której będziesz w danym miejscu (prędkości z Opcji), do 16 dni naprzód. Dane: Open-Meteo.com (CC BY 4.0).</p>
+      <div class="section-head"><h3>Podział na dni</h3></div>
+      <div class="pair">
+        <label>Liczba dni<input id="tripDays" type="number" min="1" max="14" step="1" value="1" inputmode="numeric"></label>
+        <label>Kolejne dni od<input id="tripHour" type="time" value="09:00"></label>
+      </div>
+      <ol id="dayList" class="list days"></ol>
+      <p class="hint">Prognoza dotyczy godziny, o której będziesz w danym miejscu (prędkości z zakładki Więcej), do 16 dni naprzód. Im dalszy termin, tym mniej pewna. Dane: Open-Meteo.com (CC BY 4.0).</p>
     </div>
 
     <div class="tab" id="tab-fuel">
+      <div class="section-head"><h3>Paliwo</h3></div>
       <button id="fuelBtn" class="primary wide"><svg class="ic"><use href="#i-fuel"/></svg>Znajdź stacje wzdłuż trasy</button>
       <div id="fuelOut"></div>
-      <p class="hint">Stacje z OpenStreetMap mogą być nieaktualne albo zamknięte nocą. Zasięg liczony z Opcji: zbiornik, spalanie, rezerwa.</p>
+      <div class="section-head"><h3>Ciekawe miejsca</h3></div>
+      <div id="placeCats" class="chips"></div>
+      <div id="placeOut"></div>
+      <p class="hint">Dane z OpenStreetMap mogą być nieaktualne, sprawdź godziny otwarcia przed wyjazdem. Zasięg liczony z zakładki Więcej: zbiornik, spalanie, rezerwa.</p>
     </div>
 
     <div class="tab" id="tab-export">
       <div id="exportWhat" class="callout"></div>
       <div class="section-head"><h3>OsmAnd</h3></div>
       <div id="exportCheck"></div>
-      <button id="gpxExport" class="primary wide"><svg class="ic"><use href="#i-export"/></svg>Udostępnij lub pobierz GPX</button>
-      <button id="gpxExportParts" class="secondary wide hidden"><svg class="ic"><use href="#i-export"/></svg>Wyślij w częściach: dojazd, teren, powrót</button>
+      <button id="gpxExport" class="primary wide"><svg class="ic"><use href="#i-export"/></svg>Wyślij trasę, jeden plik GPX</button>
       <details class="howto" open><summary>Ustawienia w OsmAnd, żeby trzymał się trasy</summary>
         <p>1. Nawigacja → Ustawienia → <b>Śledź ślad</b> i wybierz plik.<br>
         2. <b>„Dopasuj do dróg”: nie zatwierdzaj</b> (nie stukaj „Zastosuj”). Ta funkcja przypina każdy punkt do najbliższej drogi w promieniu 50 m — na szutrach i przy drogach równoległych robi z tego pętle i nawroty.<br>
         3. <b>„Nawiguj do”: początek śladu</b> — przy pętlach „najbliższy punkt” potrafi wskoczyć na koniec trasy.<br>
         4. Typ nawigacji dla pierwszego i ostatniego odcinka: <b>linia prosta</b>, jeśli startujesz z trasy.</p>
       </details>
+      <details class="howto" id="moreExport"><summary>Osobne pliki (gdy jeden się nie sprawdzi)</summary>
+        <button id="gpxExportDays" class="secondary wide hidden">Plik na każdy dzień</button>
+        <button id="gpxExportParts" class="secondary wide hidden">Dojazd, teren i powrót osobno</button>
+      </details>
       <div class="section-head"><h3>Google Maps (asfalt)</h3></div>
       <div id="gmOut"></div>
-      <div class="section-head"><h3>Zapisane w telefonie</h3>
-        <button id="saveBtn" class="chip"><svg class="ic"><use href="#i-save"/></svg>Zapisz trasę</button></div>
-      <ul id="savedList" class="list"></ul>
     </div>
 
-    <div class="tab" id="tab-ai">
+    <div class="tab" id="tab-lib">
+      <div class="pair">
+        <button id="saveBtn" class="primary"><svg class="ic"><use href="#i-save"/></svg>Zapisz trasę</button>
+        <button id="updateBtn" class="secondary hidden">Zapisz zmiany</button>
+      </div>
+      <div id="libTools" class="pair hidden"><input id="libSearch" type="search" placeholder="Szukaj w trasach" aria-label="Szukaj w trasach">
+        <select id="libFilter" aria-label="Które trasy pokazać"><option value="all">wszystkie</option><option value="todo">do przejechania</option><option value="done">przejechane</option></select></div>
+      <datalist id="folders"></datalist>
+      <ul id="savedList" class="list"></ul>
+      <div class="section-head"><h3>Między laptopem a telefonem</h3></div>
+      <div class="pair">
+        <button id="qrSend" class="secondary"><svg class="ic"><use href="#i-qr"/></svg>Pokaż kod QR</button>
+        <button id="qrScan" class="secondary"><svg class="ic"><use href="#i-camera"/></svg>Skanuj kod</button>
+      </div>
+      <button id="linkPaste" class="wide"><svg class="ic"><use href="#i-link"/></svg>Wklej link z trasą</button>
+      <p class="hint">Trasa przechodzi bezpośrednio z ekranu na ekran, bez konta i serwera. Fragmentów TET nie wysyłaj innym osobom, zabrania tego regulamin TET.</p>
+      <div class="section-head"><h3>Kopia zapasowa</h3></div>
+      <p id="backupInfo" class="hint"></p>
+      <div class="pair">
+        <button id="backupBtn" class="secondary"><svg class="ic"><use href="#i-save"/></svg>Zrób kopię</button>
+        <label class="file plain"><svg class="ic"><use href="#i-file"/></svg>Przywróć<input id="restoreFile" type="file" accept=".json,application/json"></label>
+      </div>
+      <p class="hint">Kopia zawiera trasy, wczytane ślady i ustawienia, ale nie klucz API. Na iPhonie wybierz „Zachowaj w Plikach”, najlepiej w iCloud Drive.</p>
+    </div>
+
+    <div class="tab" id="tab-settings">
+      <div class="section-head"><h3>Asystent AI</h3></div>
       <textarea id="aiPrompt" rows="4" placeholder="Np. pętla ok. 250 km z Lublina przez Roztocze, kręte drogi, powrót przed 18:00."></textarea>
       <div class="pair">
         <button id="aiPlan" class="primary"><svg class="ic"><use href="#i-ai"/></svg>Zaplanuj trasę</button>
@@ -204,9 +274,6 @@
       </div>
       <div id="aiOut" class="ai"></div>
       <p class="hint">AI może się mylić, zwłaszcza co do legalności dróg leśnych — sprawdzaj oznakowanie na miejscu. Każde zapytanie kosztuje kilka groszy z Twojego konta Anthropic.</p>
-    </div>
-
-    <div class="tab" id="tab-settings">
       <div class="section-head"><h3>Wygląd</h3></div>
       <label class="inline">Motyw
         <select id="s-theme"><option value="auto">jak w telefonie</option><option value="day">dzień</option><option value="night">noc</option></select></label>
@@ -218,6 +285,7 @@
         <label>Spalanie (l/100 km)<input id="s-consumption" type="number" step="0.1"></label>
         <label>Rezerwa (l)<input id="s-reserve" type="number" step="0.5"></label>
         <label>Stacje do (m od trasy)<input id="s-fuelRadius" type="number" step="100"></label>
+        <label>Miejsca do (m od trasy)<input id="s-placeRadius" type="number" step="100"></label>
       </div>
       <p id="rangeInfo" class="callout"></p>
       <div class="section-head"><h3>Planowanie</h3></div>
@@ -228,15 +296,21 @@
         <label>Odcinek Google (km)<input id="s-gmSegKm" type="number"></label>
         <label>Punkty w linku Google<input id="s-gmPerSeg" type="number" min="1" max="9"></label>
       </div>
-      <div class="section-head"><h3>Asystent AI</h3></div>
+      <div class="section-head"><h3>Klucz do asystenta AI</h3></div>
       <label>Klucz API Anthropic<input id="s-apiKey" type="password" placeholder="sk-ant-..." autocomplete="off"></label>
       <label>Model<input id="s-model" type="text"></label>
       <button id="saveSettings" class="primary wide">Zapisz ustawienia</button>
-      <p class="hint">Klucz zostaje tylko w tym telefonie i trafia wyłącznie do api.anthropic.com. Mapy © autorzy OpenStreetMap, OpenTopoMap. Trasy: OSRM, BRouter. Pogoda: Open-Meteo. Pismo: Barlow (SIL OFL). Wersja <span id="ver"></span>.</p>
+      <p class="hint">Klucz zostaje tylko w tym telefonie i trafia wyłącznie do api.anthropic.com. Mapy © autorzy OpenStreetMap, OpenTopoMap. Trasy: OSRM, BRouter. Pogoda: Open-Meteo. Pismo: Barlow (SIL OFL). Kody QR: qrcode-generator (MIT), jsQR (Apache 2.0). Wersja <span id="ver"></span>.</p>
     </div>
   </section>
 
   <div id="pickBar" class="hidden"><span id="pickText"></span><button id="pickCancel">Anuluj</button></div>
+  <dialog id="qrDlg" aria-labelledby="qrTitle">
+    <div class="section-head"><h3 id="qrTitle"></h3><button id="qrClose" class="ghost">Zamknij</button></div>
+    <canvas id="qrCanvas" aria-label="Kod QR z trasą"></canvas><video id="qrVideo" class="hidden" playsinline muted></video>
+    <p id="qrStatus" role="status"></p><p id="qrHelp" class="hint"></p>
+    <button id="qrLink" class="secondary wide"><svg class="ic"><use href="#i-link"/></svg>Kopiuj jako link</button>
+  </dialog>
   <div id="toast" role="status"></div>
 
   <script src="vendor/leaflet/leaflet.js"></script>
