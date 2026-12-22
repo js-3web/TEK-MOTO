@@ -88,3 +88,19 @@ test('link/QR: zapis i odczyt trasy, kawałki w losowej kolejności, złe dane',
   assert.equal(c.add('https://example.com'), false);
   await assert.rejects(SH.unpackRoute('zAAAA')); await assert.rejects(SH.unpackRoute(txt.slice(0, 500)));
 });
+
+test('BRouter: opis dróg z tabeli messages', async () => {
+  const { parseWayTags } = await import('../js/services.js');
+  const w = parseWayTags({ features: [{ geometry: { coordinates: [[22, 51, 200], [22.01, 51, 200], [22.02, 51, 201], [22.03, 51, 201]] }, properties: { messages: [
+    ['Longitude', 'Latitude', 'Elevation', 'Distance', 'CostPerKm', 'WayTags', 'NodeTags'],
+    ['22010000', '51000000', '200', '700', '1000', 'highway=tertiary surface=asphalt', ''], ['22030000', '51000000', '201', '1400', '1000', 'highway=track surface=gravel motor_vehicle=no', '']] } }] });
+  assert.equal(w.length, 2); assert.equal(w[1].pts.length, 3);
+  const r = SF.matchSurface([[51, 22], [51, 22.03]], w); assert.deepEqual(r.runs.map(x => x.g), ['asfalt', 'szuter']); assert.equal(r.no.length, 1);
+  assert.throws(() => parseWayTags({ features: [{ geometry: { coordinates: [] }, properties: { messages: [['x']] } }] }));
+});
+test('pętla: długi ślepy wjazd (2 × 5 km) wycięty przy większym limicie', () => {
+  const up = Array.from({ length: 26 }, (_, i) => [51 + i * 0.0018, 22.05]);
+  const pts = [[51, 22], ...up, ...[...up].reverse().slice(1), [51, 22.1]], k = 1 + up.length;
+  const legs = [G.length(pts.slice(0, k)), G.length(pts.slice(k - 1))];
+  assert.ok(G.length(G.cleanVias(pts, legs, 6000)) > 9000); near(G.length(G.cleanVias(pts, legs, 30000)), G.dist(pts[0], pts.at(-1)), 80);
+});

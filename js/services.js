@@ -10,6 +10,8 @@
 //  - Overpass API + Nominatim         — stacje paliw z bazy OpenStreetMap
 //  - Anthropic (Claude)              — asystent AI; potrzebny WŁASNY klucz API
 
+import { sampleEvery } from './geo.js';
+
 // ---------- pomocnik: kolejka, żeby nie przekraczać limitu 1 zapytanie/s ----------
 const lastCall = {};
 async function throttle(host, ms = 1100) {
@@ -19,7 +21,12 @@ async function throttle(host, ms = 1100) {
   if (wait) await new Promise(r => setTimeout(r, wait));
 }
 
+// Publiczne serwery czasem gubią połączenie. Zwykłe pobranie danych ponawiamy raz po 1,5 s.
 async function getJson(url, opts = {}, timeoutMs = 30000) {
+  try { return await getJsonOnce(url, opts, timeoutMs); }
+  catch (e) { if (!e.network || opts.method === 'POST') throw e; await new Promise(r => setTimeout(r, 1500)); return getJsonOnce(url, opts, timeoutMs); }
+}
+async function getJsonOnce(url, opts, timeoutMs) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -31,7 +38,9 @@ async function getJson(url, opts = {}, timeoutMs = 30000) {
     }
     return await res.json();
   } catch (e) {
-    if (e.name === 'AbortError') throw new Error('Przekroczony czas odpowiedzi serwera.');
+    const host = new URL(url).host;
+    if (e.name === 'AbortError') throw new Error(`Serwer ${host} nie odpowiedział na czas.`);
+    if (e instanceof TypeError) throw Object.assign(new Error(`Brak połączenia z serwerem ${host}. Sprawdź internet i spróbuj ponownie.`), { network: true });
     throw e;
   } finally { clearTimeout(t); }
 }
@@ -144,21 +153,28 @@ export function routeBoxes(linePts, radius, chunkKm = 40) {
   return boxes;
 }
 
-async function overpassQuery(query) {
+// Zaczynamy od serwera, który ostatnio zadziałał. Gdy odmówią wszystkie, czekamy chwilę
+// i próbujemy jeszcze raz: limity na tych serwerach zwalniają się zwykle po kilku sekundach.
+let overpassFirst = 0;
+async function overpassQuery(query, tries = 2) {
   const errors = [];
-  for (const url of OVERPASS) {
+  for (let k = 0; k < tries * OVERPASS.length; k++) {
+    if (k && k % OVERPASS.length === 0) await new Promise(r => setTimeout(r, 4000));
+    const n = (overpassFirst + k) % OVERPASS.length, url = OVERPASS[n];
     try {
-      const res = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: query }), signal: AbortSignal.timeout(35000) });
+      const res = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: query }), signal: AbortSignal.timeout(32000) });
       const text = await res.text();
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       let j;
-      try { j = JSON.parse(text); } catch { throw new Error('odpowiedź nie jest JSON: ' + text.replace(/<[^>]+>/g, ' ').trim().slice(0, 80)); }
+      try { j = JSON.parse(text); } catch { throw new Error('strona błędu: ' + (/Error<\/strong>:([^<]+)/.exec(text)?.[1] || text.replace(/<[^>]+>/g, ' ')).trim().slice(0, 80)); }
       // Błąd w treści, np. "runtime error: Query timed out" — elementów wtedy brak.
       if (j.remark && /error|timed out|out of memory/i.test(j.remark)) throw new Error(j.remark.slice(0, 100));
+      overpassFirst = n;
       return { elements: j.elements || [], server: new URL(url).host };
     } catch (e) { errors.push(`${new URL(url).host}: ${e.name === 'TimeoutError' ? 'brak odpowiedzi' : e.message}`); }
   }
-  throw new Error(errors.join(' | '));
+  console.warn('Overpass:', errors.join(' | ')); // szczegóły dla ciekawych, w konsoli przeglądarki
+  throw new Error('Serwery OpenStreetMap są teraz przeciążone. Spróbuj ponownie za minutę.');
 }
 
 async function nominatimFuel(boxes) {
@@ -190,8 +206,8 @@ export async function fuelAlong(linePts, radius = 1500) {
         name: t.name || t.brand || t.operator || 'Stacja paliw', hours: t.opening_hours || '' };
     }).filter(x => x.lat != null);
   } catch (e) {
-    note = 'Overpass niedostępny (' + e.message + '). Użyto wyszukiwarki Nominatim — może pominąć część stacji.';
-    stations = await nominatimFuel(boxes);
+    note = 'Główna baza stacji jest teraz przeciążona. Użyłem zapasowej wyszukiwarki, która może pominąć część stacji.';
+    try { stations = await nominatimFuel(boxes); } catch { throw e; }
     source = 'OpenStreetMap (Nominatim)';
   }
   const uniq = new Map(stations.map(x => [x.id, x]));
@@ -234,18 +250,42 @@ export async function lodgingNear(p, radius = 8000) {
 
 // ---------- Drogi pod trasą (nawierzchnia) ----------
 // Pytamy o drogi do 18 m od linii trasy, po kawałkach ok. 25 km, żeby serwer zdążył odpowiedzieć.
-export async function waysAlong(parts, progress) {
-  const ways = new Map(); let failed = 0, err = null;
+// `done` to schowek na pobrane kawałki: ponowna próba dociąga tylko brakujące.
+export async function waysAlong(parts, done = [], progress) {
   for (let i = 0; i < parts.length; i++) {
+    if (done[i]) continue;
     progress?.(i + 1, parts.length);
     const line = parts[i].map(p => `${p[0].toFixed(5)},${p[1].toFixed(5)}`).join(',');
     try {
-      const r = await overpassQuery(`[out:json][timeout:30];way["highway"]["highway"!~"^(steps|proposed|construction|platform|corridor)$"](around:18,${line});out tags geom;`);
-      r.elements.forEach(w => w.geometry && ways.set(w.id, { tags: w.tags || {}, pts: w.geometry.filter(Boolean).map(g => [g.lat, g.lon]) }));
-    } catch (e) { failed++; err = e; }
+      const r = await overpassQuery(`[out:json][timeout:30];way["highway"]["highway"!~"^(steps|proposed|construction|platform|corridor)$"](around:18,${line});out tags geom;`, 1);
+      done[i] = r.elements.filter(w => w.geometry).map(w => ({ tags: w.tags || {}, pts: w.geometry.filter(Boolean).map(g => [g.lat, g.lon]) }));
+    } catch {
+      try { done[i] = await brouterWays(parts[i]); } catch { await new Promise(r => setTimeout(r, 2000)); }
+    }
   }
-  if (failed === parts.length) throw err;
-  return { ways: [...ways.values()], failed };
+  return done;
+}
+// Zapasowo: BRouter prowadzi "najkrótszą" drogą przez punkty trasy co ok. 600 m i przy każdym
+// kawałku podaje tagi OSM (kolumna WayTags). Dalej dopasowujemy je tak samo jak dane z Overpass.
+async function brouterWays(line) {
+  const via = sampleEvery(line, 600).map(o => o.p); if (via.length < 2) return [];
+  await throttle('brouter', 1000);
+  const q = via.map(p => `${p[1].toFixed(5)},${p[0].toFixed(5)}`).join('|');
+  return parseWayTags(await getJson(`https://brouter.de/brouter?lonlats=${q}&profile=shortest&alternativeidx=0&format=geojson`, {}, 30000));
+}
+export function parseWayTags(j) {
+  const f = j.features[0], g = f.geometry.coordinates, [head, ...rows] = f.properties.messages;
+  const cx = head.indexOf('Longitude'), cy = head.indexOf('Latitude'), ct = head.indexOf('WayTags'), out = []; let from = 0;
+  if (cx < 0 || cy < 0 || ct < 0) throw new Error('BRouter: nieznany format odpowiedzi.');
+  for (const r of rows) { // wiersz opisuje kawałek KOŃCZĄCY SIĘ w podanym punkcie (współrzędne w milionowych stopnia)
+    const x = r[cx] / 1e6, y = r[cy] / 1e6; let to = from;
+    while (to < g.length && !(Math.abs(g[to][0] - x) < 2e-6 && Math.abs(g[to][1] - y) < 2e-6)) to++;
+    if (to >= g.length) continue;
+    if (to > from) out.push({ tags: Object.fromEntries((r[ct] || '').split(' ').filter(t => t.includes('=')).map(t => [t.slice(0, t.indexOf('=')), t.slice(t.indexOf('=') + 1)])), pts: g.slice(from, to + 1).map(c => [c[1], c[0]]) });
+    from = to;
+  }
+  if (!out.length) throw new Error('BRouter: brak opisu dróg.');
+  return out;
 }
 
 // ---------- Claude (asystent AI) ----------

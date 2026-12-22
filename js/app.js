@@ -15,7 +15,7 @@ import { SURF, matchSurface } from './surface.js';
 import { initLibrary } from './library.js';
 import { loadSettings, saveSettings, saveLayer, deleteLayer, listLayers } from './store.js';
 
-const VERSION = '0.7.0';
+const VERSION = '0.7.1';
 const $ = id => document.getElementById(id);
 // ikona z zestawu w index.html (<symbol id="i-...">)
 const ic = name => `<svg class="ic"><use href="#i-${name}"/></svg>`;
@@ -338,11 +338,11 @@ document.querySelectorAll('[data-plan]').forEach(b => b.onclick = () => setPlanT
 // trasę i mierzymy. Gdy długość odbiega o ponad 12%, skalujemy okrąg i próbujemy jeszcze raz.
 // Z kilku prób zostają 3 najlepsze: bez nawrotów, najbliższe długości i najbardziej kręte.
 const DIRS = ['północ', 'północny wschód', 'wschód', 'południowy wschód', 'południe', 'południowy zachód', 'zachód', 'północny zachód'];
-async function viaRoute(pts, box = {}) {
+async function viaRoute(pts, box = {}, maxSpur = 6000) {
   let r;
   if (!box.noExclude) try { r = (await S.osrmRoute(pts, { exclude: 'motorway' }))[0]; } catch { }
   if (!r) { r = (await S.osrmRoute(pts))[0]; box.noExclude = true; }
-  r.pts = G.cleanVias(r.pts, r.legs); r.distance = G.length(r.pts);
+  r.pts = G.cleanVias(r.pts, r.legs, maxSpur); r.distance = G.length(r.pts);
   return r;
 }
 $('loopGen').onclick = () => busy($('loopGen'), async () => {
@@ -359,13 +359,13 @@ $('loopGen').onclick = () => busy($('loopGen'), async () => {
     // kierunek dowolny: próby rozkładamy równo dookoła; wybrany: lekkie odchylenia
     const brg = fixed === '' ? (base + k * 144) % 360 : (+fixed + (rand() - 0.5) * 40 + 360) % 360, seed = Math.floor(rand() * 1e9);
     try {
-      let r = await viaRoute(G.loopPoints(start, target, brg, G.rng(seed)), box);
+      let r = await viaRoute(G.loopPoints(start, target, brg, G.rng(seed)), box, 30000);
       if (Math.abs(r.distance / target - 1) > 0.12) {
-        const r2 = await viaRoute(G.loopPoints(start, target, brg, G.rng(seed), Math.max(0.4, Math.min(2, target / r.distance))), box);
+        const r2 = await viaRoute(G.loopPoints(start, target, brg, G.rng(seed), Math.max(0.4, Math.min(2, target / r.distance))), box, 30000);
         if (Math.abs(r2.distance - target) < Math.abs(r.distance - target)) r = r2;
       }
       const dir = DIRS[Math.round(brg / 45) % 8];
-      list.push({ ...r, curv: G.bendiness(r.pts), overlap: G.selfOverlap(r.pts), source: `Pętla na ${dir}`, loop: true, title: `${w.name.split(',')[0]}: pętla na ${dir}` });
+      list.push({ ...r, curv: G.bendiness(r.pts), overlap: G.selfOverlap(r.pts), source: `Pętla na ${dir}`, loop: true, title: `${/^(punkt|moja|📍)/.test(w.name) ? 'Pętla' : w.name.split(',')[0] + ', pętla'} na ${dir}, ${G.km(r.distance)} km` });
     } catch (e) { err = e; }
   }
   if (!list.length) throw new Error('Serwer tras nie odpowiedział: ' + (err?.message || ''));
@@ -405,7 +405,7 @@ async function getCandidates(wps, mode, progress) {
         let r;
         try { r = (await S.osrmRoute(via, { exclude }))[0]; }
         catch (e) { if (!exclude) throw e; exclude = null; r = (await S.osrmRoute(via))[0]; } // serwer nie zna "exclude"
-        r.pts = G.cleanVias(r.pts, r.legs); // bez wjazdów w ślepe drogi
+        r.pts = G.cleanVias(r.pts, r.legs, 20000); // bez wjazdów w ślepe drogi
         r.source = `Objazd ${v + 1}`; r.via = via; list.push(r);
       } catch { fails++; /* pojedynczy nieudany wariant pomijamy */ }
     }
@@ -709,20 +709,23 @@ async function runSurface() {
     if (len > 25000 || cur.length > 350) { parts.push(cur); cur = [pts[i]]; len = 0; }
   }
   if (cur.length > 1) parts.push(cur);
-  const { ways, failed } = await S.waysAlong(parts, (i, n) => document.querySelectorAll('.surfBtn').forEach(b => b.textContent = `Sprawdzam ${i} z ${n}`));
+  const got = r.surfParts ??= []; // schowek przy trasie: ponowna próba pobiera tylko brakujące kawałki
+  await S.waysAlong(parts, got, (i, n) => document.querySelectorAll('.surfBtn').forEach(b => b.textContent = `Sprawdzam ${i} z ${n}`));
   if (state.route !== r) return;
-  r.surface = { ...matchSurface(r.pts, ways), failed, parts: parts.length };
+  const failed = parts.filter((_, i) => !got[i]).length;
+  if (failed === parts.length) throw new Error('Serwery OpenStreetMap są teraz przeciążone. Spróbuj ponownie za minutę.');
+  r.surface = { ...matchSurface(r.pts, got.filter(Boolean).flat()), failed, parts: parts.length };
   drawRoute(false); renderSummary(); renderSurface();
 }
 document.querySelectorAll('.surfBtn').forEach(b => b.onclick = () => busy(b, runSurface).finally(renderSurface));
 function renderSurface() {
   const r = state.route, sf = r?.surface;
   document.querySelectorAll('.surfBox').forEach(x => x.classList.toggle('hidden', !r));
-  document.querySelectorAll('.surfBtn').forEach(b => { if (!b.disabled) b.innerHTML = ic('ground') + (sf ? 'Sprawdź ponownie' : 'Sprawdź nawierzchnię'); });
+  document.querySelectorAll('.surfBtn').forEach(b => { if (!b.disabled) b.innerHTML = ic('ground') + (sf ? (sf.failed ? 'Dociągnij brakujące' : 'Sprawdź ponownie') : 'Sprawdź nawierzchnię'); });
   let html = '';
   if (sf) {
     const off = ['szuter', 'grunt', 'piach'].reduce((a, k) => a + (sf.totals[k] || 0), 0), rng = l => l.slice(0, 8).map(x => `${(x.from / 1000).toFixed(1)}–${(x.to / 1000).toFixed(1)}`.replaceAll('.', ',')).join('; km ') + (l.length > 8 ? ` i ${l.length - 8} innych` : '');
-    if (sf.failed) html += `<div class="alert warn">Nie pobrano ${sf.failed} z ${sf.parts} fragmentów, bo serwer był zajęty. Spróbuj ponownie za chwilę.</div>`;
+    if (sf.failed) html += `<div class="alert warn">Brakuje ${sf.failed} z ${sf.parts} fragmentów trasy, bo serwer był zajęty. „Dociągnij brakujące” pobierze tylko je.</div>`;
     if (sf.no.length) html += `<div class="alert bad"><b>Możliwy zakaz wjazdu</b> wg OpenStreetMap: km ${rng(sf.no)}. Sprawdź znaki na miejscu, decydują one, a nie mapa.</div>`;
     const sand = sf.runs.filter(x => x.g === 'piach');
     if (sand.length) html += `<div class="alert warn">Piach: km ${rng(sand)}.</div>`;
