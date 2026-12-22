@@ -112,7 +112,9 @@ export async function loadField([[s, w], [n, e]], get = fetch) {
 // ---------- ocena gotowej trasy ----------
 // Wagi: krajobraz 36%, pagórki 22%, zakręty 24%, spokojne drogi 18%. Zmień je, jeśli masz inny gust.
 export const WEIGHTS = { nat: 0.36, rel: 0.22, bends: 0.24, quiet: 0.18 };
-export function beauty(pts, F, main = 0, curv = bendiness(pts)) {
+// roads = {nat, reg}: udział dróg krajowych i wojewódzkich (0–1); wojewódzkie przeszkadzają mniej
+export function beauty(pts, F, roads = null, curv = bendiness(pts)) {
+  const { nat: dk = 0, reg: dw = 0 } = roads || {}, main = dk + 0.35 * dw;
   const s = sampleEvery(pts, 250), look = []; let nat = 0, rel = 0, forest = 0, water = 0, urban = 0;
   for (const { p } of s) {
     const i = idx(F, p); look.push(looks(F, i)); if (i < 0) { nat += 0.2; continue; }
@@ -123,18 +125,19 @@ export function beauty(pts, F, main = 0, curv = bendiness(pts)) {
   // najładniejszy odcinek: okno 15 km o najwyższej średniej
   const k = Math.min(n, 60); let run = look.slice(0, k).reduce((a, b) => a + b, 0), best = run, at = 0;
   for (let i = k; i < n; i++) { run += look[i] - look[i - k]; if (run > best) { best = run; at = i - k + 1; } }
-  return { score: Math.round(100 * sum / max), forest: forest / n, water: water / n, urban: urban / n, hills: F.hasEle ? rel / n : null, main, best: [s[at].m / 1000, s[Math.min(n - 1, at + k - 1)].m / 1000] };
+  return { score: Math.round(100 * sum / max), forest: forest / n, water: water / n, urban: urban / n, hills: F.hasEle ? rel / n : null, dk, dw, best: [s[at].m / 1000, s[Math.min(n - 1, at + k - 1)].m / 1000] };
 }
 
-// Udział głównych dróg z opisu trasy OSRM: numer A/S lub 1–2 cyfry = autostrada, ekspresowa, krajowa.
+// Udział dróg z opisu trasy OSRM: numer A/S lub 1–2 cyfry = autostrada, ekspresowa, krajowa (nat);
+// 3 cyfry = wojewódzka (reg).
 export function mainShare(legs) {
-  let main = 0, all = 0;
+  let nat = 0, reg = 0, all = 0;
   for (const st of (legs || []).flatMap(l => l.steps || [])) {
     all += st.distance; const refs = (st.ref || '').split(/[;,]/).map(x => x.trim());
-    if (refs.some(r => /^(A|S)\s?\d/.test(r) || /^(DK\s?)?\d{1,2}$/.test(r) || /^[BIN]\s?\d{1,3}[a-z]?$/.test(r))) main += st.distance;
-    else if (refs.some(r => /^(DW\s?)?\d{3}$/.test(r))) main += st.distance * 0.35; // wojewódzkie: umiarkowany ruch
+    if (refs.some(r => /^(A|S)\s?\d/.test(r) || /^(DK\s?)?\d{1,2}$/.test(r) || /^[BIN]\s?\d{1,3}[a-z]?$/.test(r))) nat += st.distance;
+    else if (refs.some(r => /^(DW\s?)?\d{3}$/.test(r))) reg += st.distance;
   }
-  return all ? main / all : 0;
+  return all ? { nat: nat / all, reg: reg / all } : { nat: 0, reg: 0 };
 }
 
 // ---------- szukanie przebiegu ----------

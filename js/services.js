@@ -58,7 +58,7 @@ export async function osrmRoute(waypoints, { alternatives = false, exclude = nul
   return j.routes.map((r, i) => ({
     pts: r.geometry.coordinates.map(c => [c[1], c[0]]),
     distance: r.distance, duration: r.duration,
-    main: mainShare(r.legs), // udział autostrad, ekspresówek i krajówek
+    roads: mainShare(r.legs), // udział dróg krajowych i wojewódzkich
     legs: r.legs?.map(l => l.distance), // długości odcinków między punktami pośrednimi
     source: `OSRM${exclude ? ' bez autostrad' : ''}${i ? ' wariant ' + (i + 1) : ''}`
   }));
@@ -74,16 +74,16 @@ export async function brouterRoute(waypoints, profile = 'car-eco', alt = 0) {
   const f = j.features[0];
   return {
     pts: f.geometry.coordinates.map(c => [c[1], c[0], c[2] ?? null]),
-    main: brouterMain(j),
+    roads: brouterRoads(j),
     distance: +f.properties['track-length'],
     duration: +f.properties['total-time'],
     source: `BRouter ${profile}${alt ? ' wariant ' + (alt + 1) : ''}`
   };
 }
 
-function brouterMain(j) {
-  try { let main = 0, all = 0; for (const w of parseWayTags(j)) { const L = length(w.pts); all += L; if (/^(motorway|trunk|primary)/.test(w.tags.highway)) main += L; else if (/^secondary/.test(w.tags.highway)) main += L * 0.35; } return main / all; }
-  catch { return 0; } // brak opisu dróg nie psuje trasy
+function brouterRoads(j) {
+  try { let nat = 0, reg = 0, all = 0; for (const w of parseWayTags(j)) { const L = length(w.pts); all += L; if (/^(motorway|trunk|primary)/.test(w.tags.highway)) nat += L; else if (/^secondary/.test(w.tags.highway)) reg += L; } return { nat: nat / all, reg: reg / all }; }
+  catch { return null; } // brak opisu dróg nie psuje trasy
 }
 
 // ---------- Nominatim (wyszukiwanie miejsc) ----------

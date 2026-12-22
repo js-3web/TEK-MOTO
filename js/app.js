@@ -16,7 +16,7 @@ import * as C from './scenery.js';
 import { initLibrary } from './library.js';
 import { loadSettings, saveSettings, saveLayer, deleteLayer, listLayers } from './store.js';
 
-const VERSION = '0.8.0';
+const VERSION = '0.8.1';
 const $ = id => document.getElementById(id);
 // ikona z zestawu w index.html (<symbol id="i-...">)
 const ic = name => `<svg class="ic"><use href="#i-${name}"/></svg>`;
@@ -349,12 +349,12 @@ async function sceneFor(pts, padM) {
   toast('Mapa krajobrazu nie odpowiada. Szukam po samych zakrętach.', 5000);
   return null;
 }
-const judge = (c, F) => { if (F) c.beauty = C.beauty(c.pts, F, c.main || 0, c.curv); };
+const judge = (c, F) => { if (F) c.beauty = C.beauty(c.pts, F, c.roads, c.curv); };
 // Krótki opis, dlaczego trasa dostała taką ocenę.
 function beautyText(b) {
   const p = x => Math.round(x * 100);
   return [`las ${p(b.forest)}%`, b.water > .02 ? `woda w pobliżu ${p(b.water)}%` : '', b.hills == null ? '' : b.hills > .6 ? 'góry i duże wzniesienia' : b.hills > .42 ? 'pagórki' : 'raczej płasko',
-    b.urban > .03 ? `zabudowa ${p(b.urban)}%` : '', b.main > .02 ? `główne drogi ${p(b.main)}%` : 'bez głównych dróg'].filter(Boolean).join(', ');
+    b.urban > .03 ? `zabudowa ${p(b.urban)}%` : '', b.dk > .02 ? `krajowe ${p(b.dk)}%` : 'bez dróg krajowych', b.dw > .02 ? `wojewódzkie ${p(b.dw)}%` : ''].filter(Boolean).join(', ');
 }
 
 // ---------------- LOSOWA PĘTLA ----------------

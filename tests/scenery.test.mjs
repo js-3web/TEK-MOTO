@@ -42,9 +42,9 @@ test('pole: obejmuje zamówiony obszar, większego nie', () => {
   assert.ok(C.covers(F, [[50.6, 21.9], [51.4, 23.1]])); assert.ok(!C.covers(F, [[50.6, 21.9], [51.4, 23.2]])); assert.ok(!C.covers(null, [[0, 0], [1, 1]]));
 });
 test('główne drogi obniżają ocenę', () => {
-  const p = [[50.7, 22.2], [51.3, 22.2]]; assert.ok(C.beauty(p, F, 1).score < C.beauty(p, F, 0).score - 15);
-  const st = (ref, distance) => ({ ref, distance }); assert.equal(C.mainShare([{ steps: [st('17', 50), st('S12;E 372', 50)] }]), 1);
-  assert.equal(C.mainShare([{ steps: [st('', 100)] }]), 0); assert.ok(Math.abs(C.mainShare([{ steps: [st('835', 100)] }]) - .35) < 1e-9); assert.equal(C.mainShare([{ steps: [st('2203L', 100)] }]), 0); assert.equal(C.mainShare(null), 0);
+  const p = [[50.7, 22.2], [51.3, 22.2]]; assert.ok(C.beauty(p, F, { nat: 1, reg: 0 }).score < C.beauty(p, F).score - 15);
+  const st = (ref, distance) => ({ ref, distance }); assert.equal(C.mainShare([{ steps: [st('17', 50), st('S12;E 372', 50)] }]).nat, 1);
+  const no = { nat: 0, reg: 0 }; assert.deepEqual(C.mainShare([{ steps: [st('', 100)] }]), no); assert.deepEqual(C.mainShare([{ steps: [st('835', 100)] }]), { nat: 0, reg: 1 }); assert.deepEqual(C.mainShare([{ steps: [st('2203L', 100)] }]), no); assert.deepEqual(C.mainShare(null), no);
 });
 test('najładniejszy przebieg skręca na ładną stronę i mieści się w limicie', () => {
   const wps = [[50.75, 22.52], [51.25, 22.52]], t = Date.now(), l = C.scenicLines(wps, F, G.rng(5), 6);
