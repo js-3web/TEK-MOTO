@@ -16,7 +16,7 @@ import * as C from './scenery.js';
 import { initLibrary } from './library.js';
 import { loadSettings, saveSettings, saveLayer, deleteLayer, listLayers } from './store.js';
 
-const VERSION = '0.8.1';
+const VERSION = '0.8.2';
 const $ = id => document.getElementById(id);
 // ikona z zestawu w index.html (<symbol id="i-...">)
 const ic = name => `<svg class="ic"><use href="#i-${name}"/></svg>`;
@@ -379,9 +379,9 @@ $('loopGen').onclick = () => busy($('loopGen'), async () => {
   const w = state.waypoints[0], start = [w.lat, w.lon], rand = G.rng(Date.now() % 1e9), fixed = $('loopDir').value, box = {}, list = [];
   const base = rand() * 360; let err = null;
   btn.textContent = 'Czytam krajobraz okolicy';
-  const F = await sceneFor([start], target * 0.3), plan = F ? C.scenicLoops(start, target, fixed === '' ? null : +fixed, F, rand, 5) : [];
-  for (let k = 0; k < 5; k++) {
-    btn.textContent = `Szukam pętli ${k + 1} z 5`;
+  const F = await sceneFor([start], target * 0.3), plan = F ? C.scenicLoops(start, target, fixed === '' ? null : +fixed, F, rand, 7) : [];
+  for (let k = 0; k < 7; k++) {
+    btn.textContent = `Szukam pętli ${k + 1} z 7`;
     // kierunek dowolny: próby rozkładamy równo dookoła; wybrany: lekkie odchylenia
     const brg = plan[k]?.brg ?? (fixed === '' ? (base + k * 144) % 360 : (+fixed + (rand() - 0.5) * 40 + 360) % 360), seed = Math.floor(rand() * 1e9);
     // przy poprawce długości rozciągamy lub ściskamy całą pętlę względem startu
@@ -398,7 +398,8 @@ $('loopGen').onclick = () => busy($('loopGen'), async () => {
     } catch (e) { err = e; }
   }
   if (!list.length) throw new Error('Serwer tras nie odpowiedział: ' + (err?.message || ''));
-  const rank = c => Math.abs(c.distance / target - 1) * 100 + c.overlap * 150 - (c.beauty ? c.beauty.score * 1.5 : Math.min(c.curv, 80) * 0.4);
+  // różnica długości do 12% nie przeszkadza; dopiero większa obniża miejsce na liście
+  const rank = c => Math.max(0, Math.abs(c.distance / target - 1) - 0.12) * 300 + c.overlap * 150 - (c.beauty ? c.beauty.score * 1.5 : Math.min(c.curv, 80) * 0.4);
   list.sort((a, b) => rank(a) - rank(b));
   list.forEach(c => { c.deadEnd = c.overlap > 0.06; });
   state.candidates = list.slice(0, 3);
