@@ -4,7 +4,10 @@ Prywatna aplikacja webowa (PWA) do planowania wyjazdów motocyklem. Działa na i
 
 **Nawigacja w trakcie jazdy odbywa się w innych aplikacjach:** OsmAnd (teren, ślady GPX, CarPlay) albo Google Maps (asfalt, CarPlay). TEK-MOTO służy do przygotowania trasy.
 
-## Co potrafi (wersja 0.9)
+## Co potrafi (wersja 0.10)
+
+- **Etapy**: przy każdym odcinku między punktami osobno wybierasz drogę szybką, krętą, widokową albo teren (po wczytanych śladach TET/RATS). Zmiana jednego etapu nie rusza pozostałych, a całość to jeden plik GPX (`js/stages.js`).
+- **Czas jazdy z mapy dróg**: autostrada, kręty asfalt i teren mają różne prędkości, więc podział na dni jest bliższy rzeczywistości.
 
 | Zakładka | Funkcja |
 |---|---|

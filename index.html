@@ -89,8 +89,9 @@
     </nav>
 
     <div class="tab active" id="tab-plan">
-      <div class="seg-control two" role="radiogroup" aria-label="Co planujesz">
-        <button data-plan="route" role="radio" class="on">Trasa do celu</button>
+      <div class="seg-control plantype" role="radiogroup" aria-label="Co planujesz">
+        <button data-plan="route" role="radio" class="on">Do celu</button>
+        <button data-plan="stages" role="radio">Etapy</button>
         <button data-plan="loop" role="radio">Losowa pętla</button>
       </div>
       <div class="searchbar">
@@ -126,8 +127,14 @@
         <button id="loopGen" class="primary wide"><svg class="ic"><use href="#i-loop"/></svg>Zaproponuj 3 pętle</button>
       </div>
       <button id="routeBtn" class="primary wide">Wyznacz trasę</button>
+      <div id="stageSum"></div>
       <ul id="candidates" class="list cards"></ul>
       <div class="surfBox hidden"><button class="secondary wide surfBtn"><svg class="ic"><use href="#i-ground"/></svg>Sprawdź nawierzchnię</button><div class="surfOut"></div></div>
+      <details class="howto hidden" id="stageHelp"><summary>Jak działają etapy?</summary>
+        <p>Dodaj punkty w kolejności jazdy. Przy każdym odcinku wybierz rodzaj drogi: <b>Szybka</b> (autostrady i ekspresówki), <b>Kręta</b>, <b>Widokowa</b> albo <b>Teren</b>. Po zmianie jednego etapu pozostałe zostają bez zmian. Do OsmAnd wysyłasz całość jako jeden plik.</p>
+        <p><b>Teren</b> prowadzi po śladach TET lub RATS wczytanych w zakładce Teren. Punkt na śladzie dodasz tak: stuknij ślad na mapie i wybierz „Dodaj jako punkt etapu”. Zrób to na początku i na końcu odcinka.</p>
+        <p>Aplikacja nie zna opłat za drogi ani zimowych zamknięć przełęczy. Sprawdź je przed wyjazdem.</p>
+      </details>
       <p id="dragHint" class="hint hidden">Chcesz jechać inną drogą? Przytrzymaj linię trasy na mapie i przeciągnij ją w to miejsce. Myszą wystarczy złapać i pociągnąć.</p>
       <details class="howto"><summary>Czym różni się kręta od widokowej?</summary>
         <p><b>Kręta:</b> najpierw liczą się zakręty. Gdy trasy są podobnie kręte (różnica do 10%), wygrywa ładniejsza. <b>Widokowa:</b> najpierw widoki, a przy podobnych wygrywa bardziej kręta.</p>
@@ -210,7 +217,7 @@
         <label>Kolejne dni od<input id="tripHour" type="time" value="09:00"></label>
       </div>
       <ol id="dayList" class="list days"></ol>
-      <p class="hint">Prognoza dotyczy godziny, o której będziesz w danym miejscu (prędkości z zakładki Więcej), do 16 dni naprzód. Im dalszy termin, tym mniej pewna. Dane: Open-Meteo.com (CC BY 4.0).</p>
+      <p class="hint">Prognoza dotyczy godziny, o której będziesz w danym miejscu (czas jazdy bez postojów), do 16 dni naprzód. Im dalszy termin, tym mniej pewna. Dane: Open-Meteo.com (CC BY 4.0).</p>
     </div>
 
     <div class="tab" id="tab-fuel">
@@ -281,7 +288,7 @@
         <select id="s-theme"><option value="auto">jak w telefonie</option><option value="day">dzień</option><option value="night">noc</option></select></label>
       <div class="section-head"><h3>Motocykl i jazda</h3></div>
       <div class="grid">
-        <label>Prędkość asfalt (km/h)<input id="s-speedRoad" type="number"></label>
+        <label>Asfalt, najwyżej (km/h)<input id="s-speedRoad" type="number"></label>
         <label>Prędkość teren (km/h)<input id="s-speedOff" type="number"></label>
         <label>Zbiornik (l)<input id="s-tank" type="number" step="0.5"></label>
         <label>Spalanie (l/100 km)<input id="s-consumption" type="number" step="0.1"></label>
@@ -289,6 +296,7 @@
         <label>Stacje do (m od trasy)<input id="s-fuelRadius" type="number" step="100"></label>
         <label>Miejsca do (m od trasy)<input id="s-placeRadius" type="number" step="100"></label>
       </div>
+      <p class="hint">Czas na asfalcie liczę z mapy dróg, ale nie szybciej niż podana średnia. Na trasach i etapach szybkich to ograniczenie nie działa, bo autostradą jedziesz szybciej.</p>
       <p id="rangeInfo" class="callout"></p>
       <div class="section-head"><h3>Planowanie</h3></div>
       <div class="grid">

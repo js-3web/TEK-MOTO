@@ -282,7 +282,9 @@ export function composeSegments(segs) {
       if (pts.length) m += dist(pts[pts.length - 1], add[i]);
       pts.push(add[i]);
     }
-    bounds.push({ type: s.type, name: s.name, from, to: m });
+    const b = { type: s.type, name: s.name, from, to: m };
+    for (const k of ['kind', 'v', 'leg']) if (s[k] != null) b[k] = s[k]; // rodzaj drogi, prędkość, etap
+    bounds.push(b);
   }
   return { pts, bounds };
 }
@@ -315,11 +317,19 @@ export function sliceSegments(segs, a, b) {
   return mid;
 }
 
+// Prędkość (km/h) na odcinku. `b.v` to średnia z mapy dróg (zna autostrady, miasta i serpentyny).
+// Droga „szybka”: wierzymy mapie (do 120 km/h). Pozostały asfalt: Twoja prędkość z ustawień,
+// ale nie więcej, niż pozwala droga. Teren: zawsze prędkość z ustawień.
+export function speedOf(b, vRoad, vOff) {
+  if (b.type === 'track') return vOff;
+  return b.kind === 'fast' ? Math.min(120, b.v || vRoad) : Math.min(vRoad, b.v || vRoad);
+}
+
 // Czas przejazdu (s) od startu do metra `m`, przy różnych prędkościach na asfalcie i w terenie.
 export function timeAt(bounds, m, vRoad, vOff) {
   let t = 0;
   for (const b of bounds) {
-    const v = (b.type === 'track' ? vOff : vRoad) / 3.6; // km/h → m/s
+    const v = speedOf(b, vRoad, vOff) / 3.6; // km/h → m/s
     if (m <= b.from) break;
     t += (Math.min(m, b.to) - b.from) / v;
   }

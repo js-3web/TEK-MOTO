@@ -14,6 +14,8 @@
   --signal-ink: #2B2000;
   --tarmac: #D9480F;     /* asfalt na mapie */
   --gravel: #E0A100;     /* teren na mapie */
+  --road-fast: #2B6CB0;  /* etap szybki */
+  --road-scenic: #2F8F5B; /* etap widokowy */
   --sky: #2F7FB5;
   --sett: #4C6EF5; --dirt: #7A4A21; --sand: #AE3EC9; --nodata: #8A9691; /* nawierzchnie: bruk, grunt, piach, brak danych */
   --bad: #C92A2A; --bad-soft: #FBE9E9;
@@ -28,7 +30,7 @@
 }
 [data-theme="night"] {
   --paper: #17211E; --card: #1F2B28; --ink: #E6EEEA; --ink-2: #9DB0A8; --line: #31413C;
-  --moss: #86C2A5; --moss-soft: #24372F; --tarmac: #FF6B2C; --gravel: #F2B90F; --sky: #6DB3E3;
+  --moss: #86C2A5; --moss-soft: #24372F; --tarmac: #FF6B2C; --gravel: #F2B90F; --road-fast: #5AA2F0; --road-scenic: #4FC98A; --sky: #6DB3E3;
   --sett: #8DA2FF; --dirt: #B98252; --sand: #D47BE8; --nodata: #7C8A85;
   --bad: #FF8787; --bad-soft: #3A2325; --warn: #F2C14E; --warn-soft: #36301C; --ok: #7BD49C; --ok-soft: #1E382A;
   --shadow: 0 12px 32px -12px rgba(0, 0, 0, .7);
@@ -344,3 +346,15 @@ body:has(#sheet.min) #toast { bottom: calc(124px + var(--safe-b)); }
   .leaflet-bottom, body:has(#sheet.min) .leaflet-bottom, body:has(#sheet.full) .leaflet-bottom { bottom: 0; }
   #toast, body:has(#sheet.full) #toast, body:has(#sheet.min) #toast { left: calc(50% + 220px); bottom: 30px; }
 }
+
+/* ---- Etapy: wiersz z rodzajem drogi między dwoma punktami ---- */
+.seg-control.four { grid-template-columns: repeat(4, 1fr); margin: 0; }
+.seg-control.four button { font-size: 14px; padding: 6px 2px; min-height: 40px; }
+ol.wp li.leg { display: block; padding: 8px 0 10px 13px; margin-left: 12px; border-left: 4px solid var(--leg, var(--line)); border-bottom: 0; }
+ol.wp li.leg::before { display: none; }
+ol.wp.stages li:not(.leg) { border-bottom: 0; }
+.leg-info { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; font-size: 14px; color: var(--ink-2); }
+.leg-info b { color: var(--ink); }
+.leg-info .chip { min-height: 38px; padding: 4px 12px; }
+.leg-info .bad { color: var(--bad, #B3261E); }
+#stageSum .alert { margin-top: 10px; }

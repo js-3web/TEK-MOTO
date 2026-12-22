@@ -4,6 +4,7 @@
 //   2. kompresujemy (ten sam algorytm co w plikach ZIP: deflate),
 //   3. zamieniamy bajty na litery, które wolno wstawić do adresu (base64url).
 import { simplify } from './geo.js';
+import { LEGS, legKey } from './stages.js';
 
 export function encodePoly(pts) {
   let out = '', pa = 0, pb = 0;
@@ -27,9 +28,12 @@ const toB64 = u => { let s = ''; for (let i = 0; i < u.length; i += 8192) s += S
 const fromB64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 
 export async function packRoute(r) {
+  const plan = r.plan?.length > 1 ? r.plan : null, keys = plan ? plan.slice(1).map((w, i) => legKey(plan[i], w)) : [];
   const o = { v: 1, n: r.name, src: r.source || '', d: r.depart || '', f: r.folder || '', o: r.note || '', trip: r.trip || null,
     m: (r.marks || []).map(x => [+x.lat.toFixed(5), +x.lon.toFixed(5), x.name]),
-    s: r.segments.map(s => [s.type === 'track' ? 1 : 0, s.name || '', encodePoly(simplify(s.pts, 5))]) };
+    // na końcu: rodzaj drogi, prędkość i numer etapu (starsze wersje aplikacji po prostu to pominą)
+    s: r.segments.map(s => [s.type === 'track' ? 1 : 0, s.name || '', encodePoly(simplify(s.pts, 5)), s.kind || '', Math.round(s.v) || 0, s.leg ? keys.indexOf(s.leg) : -1]) };
+  if (plan) o.p = plan.map(w => [+(+w.lat).toFixed(5), +(+w.lon).toFixed(5), w.name || '', w.leg || '']);
   const raw = new TextEncoder().encode(JSON.stringify(o));
   return typeof CompressionStream === 'undefined' ? 'r' + toB64(raw) : 'z' + toB64(await pipe(raw, new CompressionStream('deflate-raw')));
 }
@@ -43,10 +47,18 @@ export async function unpackRoute(txt) {
   if (o?.v !== 1 || !Array.isArray(o.s) || !o.s.length || o.s.length > 200) throw new Error('Nieznany format trasy.');
   const str = (x, n = 200) => String(x ?? '').slice(0, n);
   const ok = p => Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180;
-  const segments = o.s.map(s => ({ type: s[0] ? 'track' : 'road', name: str(s[1]), pts: decodePoly(str(s[2], 4e6)) }));
+  const plan = Array.isArray(o.p) && o.p.length > 1 && o.p.length <= 60 && o.p.every(w => Array.isArray(w) && isFinite(w[0]) && isFinite(w[1]) && ok([+w[0], +w[1]]))
+    ? o.p.map(w => ({ lat: +w[0], lon: +w[1], name: str(w[2]) || 'punkt', leg: Object.hasOwn(LEGS, w[3]) ? w[3] : undefined })) : null;
+  const segments = o.s.map(s => {
+    const g = { type: s[0] ? 'track' : 'road', name: str(s[1]), pts: decodePoly(str(s[2], 4e6)) }, k = s[5];
+    if (Object.hasOwn(LEGS, s[3])) g.kind = s[3];
+    if (s[4] > 3 && s[4] < 200) g.v = +s[4];
+    if (plan && Number.isInteger(k) && k >= 0 && k < plan.length - 1) g.leg = legKey(plan[k], plan[k + 1]);
+    return g;
+  });
   if (segments.some(s => s.pts.length < 2 || !s.pts.every(ok))) throw new Error('Uszkodzone dane trasy.');
   const n = Math.round(+o.trip?.days);
-  return { name: str(o.n) || 'Trasa', source: str(o.src, 60), folder: str(o.f, 60), note: str(o.o, 2000), segments,
+  return { name: str(o.n) || 'Trasa', source: str(o.src, 60), folder: str(o.f, 60), note: str(o.o, 2000), segments, plan,
     depart: /^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(o.d) ? o.d : '',
     trip: n > 1 && n <= 14 ? { days: n, hour: /^\d\d:\d\d$/.test(o.trip.hour) ? o.trip.hour : '09:00',
       ends: Array.isArray(o.trip.ends) && o.trip.ends.every(e => isFinite(e)) ? o.trip.ends.map(Number) : null, lodging: {} } : null,

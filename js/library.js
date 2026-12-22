@@ -12,7 +12,7 @@ export function initLibrary(ctx) {
 
   // To, co zapisujemy: odcinki, plan dni, gwiazdki, termin. Bez pogody — ta szybko się starzeje.
   const snapshot = r => ({ name: r.name, pts: r.pts, segments: r.segments, offroad: r.offroad, source: r.source, surface: r.surface || null,
-    marks: r.marks || [], trip: state.trip, depart: $('depart').value });
+    marks: r.marks || [], trip: state.trip, depart: $('depart').value, plan: ctx.planOf(r) });
   const current = () => { const r = state.route; if (!r) throw new Error('Najpierw wyznacz trasę albo wczytaj GPX.'); return r; };
 
   async function store(rec) {
@@ -134,7 +134,7 @@ export function initLibrary(ctx) {
     $('qrCanvas').classList.remove('hidden'); $('qrVideo').classList.add('hidden'); $('qrLink').classList.remove('hidden');
     dlg.showModal(); draw(); if (codes.length > 1) timer = setInterval(draw, 350);
   }
-  $('qrSend').onclick = () => busy($('qrSend'), () => showQr({ ...current(), trip: state.trip, depart: $('depart').value }));
+  $('qrSend').onclick = () => busy($('qrSend'), () => showQr({ ...current(), trip: state.trip, depart: $('depart').value, plan: ctx.planOf(current()) }));
   const linkOf = () => `${location.origin}${location.pathname}#t=${packed}`;
   $('qrLink').onclick = async () => {
     try { await navigator.clipboard.writeText(linkOf()); toast('Link skopiowany. Wyślij go sobie i wklej w zakładce Trasy.', 4000); }

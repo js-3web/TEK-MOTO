@@ -57,7 +57,7 @@ export async function osrmRoute(waypoints, { alternatives = false, exclude = nul
   if (j.code !== 'Ok') throw new Error('OSRM: ' + (j.message || j.code));
   return j.routes.map((r, i) => ({
     pts: r.geometry.coordinates.map(c => [c[1], c[0]]),
-    distance: r.distance, duration: r.duration,
+    distance: r.distance, duration: r.duration, v: r.distance / r.duration * 3.6 || null, // v: średnia prędkość wg mapy dróg
     roads: mainShare(r.legs), // udział dróg krajowych i wojewódzkich
     legs: r.legs?.map(l => l.distance), // długości odcinków między punktami pośrednimi
     source: `OSRM${exclude ? ' bez autostrad' : ''}${i ? ' wariant ' + (i + 1) : ''}`
@@ -76,7 +76,7 @@ export async function brouterRoute(waypoints, profile = 'car-eco', alt = 0) {
     pts: f.geometry.coordinates.map(c => [c[1], c[0], c[2] ?? null]),
     roads: brouterRoads(j),
     distance: +f.properties['track-length'],
-    duration: +f.properties['total-time'],
+    duration: +f.properties['total-time'], v: f.properties['track-length'] / f.properties['total-time'] * 3.6 || null,
     source: `BRouter ${profile}${alt ? ' wariant ' + (alt + 1) : ''}`
   };
 }

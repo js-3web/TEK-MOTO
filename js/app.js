@@ -13,10 +13,11 @@ import * as S from './services.js';
 import * as T from './time.js';
 import { SURF, matchSurface } from './surface.js';
 import * as C from './scenery.js';
+import { LEGS, legType, legKey, groupLegs, legWhole, buildStages, trackLeg, suggestDays } from './stages.js';
 import { initLibrary } from './library.js';
 import { loadSettings, saveSettings, saveLayer, deleteLayer, listLayers } from './store.js';
 
-const VERSION = '0.9.1';
+const VERSION = '0.10.0';
 const $ = id => document.getElementById(id);
 // ikona z zestawu w index.html (<symbol id="i-...">)
 const ic = name => `<svg class="ic"><use href="#i-${name}"/></svg>`;
@@ -38,6 +39,8 @@ const state = {
   history: [],      // poprzednie wersje trasy (do „Cofnij”)
   pick: null,       // tryb wskazywania punktów na mapie
   trip: { days: 1, hour: '09:00', ends: null, lodging: {} }, // podział na dni; ends = końce dni w metrach
+  planType: 'route', // co planujemy: 'route' (do celu), 'stages' (etapy), 'loop' (pętla)
+  legs: new Map(),  // policzone etapy: klucz -> {cands, idx, err} (stages.js → legKey)
   pool: null,       // sprawdzone już drogi dla tych samych punktów: {key, list}
   scene: null,      // pole krajobrazu dla okolicy (scenery.js)
   wxCache: null,    // pobrana prognoza godzinowa dla obecnej trasy
@@ -198,14 +201,18 @@ function renderWaypoints() {
       if (state.route?.fromPlan && state.waypoints.length > 1) $('routeBtn').click(); // przesunięty punkt = nowa trasa
     });
   });
-  $('wpList').innerHTML = state.waypoints.map((w, i) => `
+  const st = state.planType === 'stages';
+  $('wpList').classList.toggle('stages', st);
+  $('wpList').innerHTML = state.waypoints.map((w, i) => (st && i ? legRow(i) : '') + `
     <li><span class="grow">${esc(w.name)}</span>
       ${i ? `<button class="ghost" data-up="${i}" aria-label="przesuń wyżej">▲</button>` : ''}
       <button class="ghost" data-del="${i}" aria-label="usuń punkt">✕</button></li>`).join('') ||
-    '<li class="empty sub">Dodaj start i cel: wyszukaj miejsce, stuknij mapę albo „Tu jestem”.</li>';
+    `<li class="empty sub">${st ? 'Dodaj punkty w kolejności jazdy, np. dom, koniec autostrady, początek szutrów, nocleg.' : 'Dodaj start i cel: wyszukaj miejsce, stuknij mapę albo „Tu jestem”.'}</li>`;
+  renderStages();
 }
 $('wpList').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
+  if (b.closest('.leg')) return legClick(b, +b.closest('.leg').dataset.leg);
   const up = b.dataset.up, del = b.dataset.del;
   if (up != null && +up > 0) { const a = state.waypoints; [a[up - 1], a[up]] = [a[up], a[up - 1]]; }
   if (del != null) state.waypoints.splice(+del, 1);
@@ -319,7 +326,7 @@ $('loopBtn').onclick = () => {
   const f = state.waypoints[0]; addWaypoint(f.lat, f.lon, f.name + ' (powrót)');
 };
 $('clearBtn').onclick = () => {
-  state.waypoints = []; state.candidates = []; renderWaypoints();
+  state.waypoints = []; state.candidates = []; state.legs.clear(); renderWaypoints();
   layers.candidates.clearLayers(); $('candidates').innerHTML = '';
 };
 
@@ -337,11 +344,15 @@ function reorder() {
 }
 // przełącznik „Trasa do celu / Losowa pętla”
 function setPlanType(type) {
+  const was = state.planType; state.planType = type;
   document.querySelectorAll('[data-plan]').forEach(b => { const on = b.dataset.plan === type; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); });
   $('loopBox').classList.toggle('hidden', type !== 'loop');
   for (const id of ['routeBtn', 'loopBtn']) $(id).classList.toggle('hidden', type === 'loop');
+  $('modeBox').classList.toggle('hidden', type === 'stages'); $('stageHelp').classList.toggle('hidden', type !== 'stages');
+  if (type === 'stages') { state.candidates = []; layers.candidates.clearLayers(); $('candidates').innerHTML = ''; }
   $('modeBox').classList.toggle('two', type === 'loop'); document.querySelector('[data-mode=fast]').classList.toggle('hidden', type === 'loop'); // pętla „szybka” nie ma sensu
   if (type === 'loop' && $('mode').value === 'fast') setMode(state.settings.prefer);
+  if (was !== type) renderWaypoints();
 }
 document.querySelectorAll('[data-plan]').forEach(b => b.onclick = () => setPlanType(b.dataset.plan));
 
@@ -497,11 +508,16 @@ async function getCandidates(wps, mode, progress, variants = state.settings.vari
     Math.abs(o.distance - c.distance) < c.distance * 0.005 && Math.abs(o.curv - c.curv) < 1));
 }
 
-$('routeBtn').onclick = () => busy($('routeBtn'), async () => {
+$('routeBtn').onclick = () => state.planType === 'stages' ? runStages() : busy($('routeBtn'), async () => {
   if (state.waypoints.length < 2) throw new Error('Potrzebne są co najmniej 2 punkty.');
   const mode = $('mode').value;
   const btn = $('routeBtn');
-  const list = await getCandidates(state.waypoints, mode, msg => btn.textContent = msg);
+  const list = sortRoads(await getCandidates(state.waypoints, mode, msg => btn.textContent = msg), mode);
+  state.candidates = list;
+  selectCandidate(0);
+});
+// Oznacza wady (za długa, nawroty) i układa propozycje od najlepszej.
+function sortRoads(list, mode) {
   const shortest = Math.min(...list.map(c => c.distance));
   const maxRatio = state.settings.maxDetour;
   list.forEach(c => {
@@ -512,9 +528,115 @@ $('routeBtn').onclick = () => busy($('routeBtn'), async () => {
   });
   if (mode === 'fast') list.sort((a, b) => a.duration - b.duration);
   else C.rank(list, mode);
-  state.candidates = list;
-  selectCandidate(0);
-});
+  return list;
+}
+
+// ---------------- ETAPY ----------------
+// Każdy odcinek między punktami ma własny rodzaj drogi (pole `leg` przy punkcie, DO którego jedziemy).
+// Policzone etapy leżą w state.legs, a gotowa trasa pamięta, z którego etapu jest każdy jej kawałek.
+// Dlatego po zmianie liczymy tylko to, czego brakuje (stages.js → buildStages).
+const legSegs = i => { const a = state.waypoints[i - 1], b = state.waypoints[i], s = groupLegs(state.route?.segments).legs.get(legKey(a, b)); return legWhole(s, a, b) ? s : null; };
+const hours = s => `${Math.floor(s / 3600)}:${String(Math.floor(s % 3600 / 60)).padStart(2, '0')} h`;
+const segTime = s => G.length(s.pts) / 1000 / G.speedOf(s, state.settings.speedRoad, state.settings.speedOff) * 3600;
+function legRow(i) {
+  const w = state.waypoints[i], type = legType(w), key = legKey(state.waypoints[i - 1], w), c = state.legs.get(key), segs = legSegs(i) || c?.cands?.[c.idx]?.segs;
+  let info = '';
+  if (segs) {
+    const m = segs.reduce((a, s) => a + G.length(s.pts), 0), off = segs.filter(s => s.type === 'track').reduce((a, s) => a + G.length(s.pts), 0), now = c?.cands?.[c.idx];
+    info = `<b>${G.km(m)} km</b><span>${hours(segs.reduce((a, s) => a + segTime(s), 0))}</span>` +
+      (type === 'track' ? `<span>terenu ${G.km(off)} km</span>` : now ? `<span>${now.curv.toFixed(0)}°/km${now.look != null ? `, widoki ${now.look}` : ''}</span>` : '') +
+      (c?.cands?.length > 1 ? `<button class="chip" data-legdo="next">Inna droga (${c.idx + 1} z ${c.cands.length})</button>` : '') +
+      (type === 'very' || type === 'scenic' ? '<button class="chip" data-legdo="more">Szukaj dalej</button>' : '');
+  } else if (c?.err) info = `<span class="bad">${esc(c.err)}</span>`;
+  else if (type === 'track' && !state.layers.length) info = '<span class="bad">Najpierw wczytaj ślad TET lub RATS w zakładce Teren.</span>';
+  else info = type === 'track' ? 'Pojedziesz zapisanym śladem. Oba punkty postaw przy nim.' : 'Jeszcze niewyznaczony.';
+  return `<li class="leg" data-leg="${i}" style="--leg:var(${LEGS[type].css})"><div class="seg-control four" role="radiogroup" aria-label="Rodzaj drogi na etapie ${i}">` +
+    Object.entries(LEGS).map(([k, v]) => `<button data-legtype="${k}" role="radio" aria-checked="${k === type}" class="${k === type ? 'on' : ''}">${v.label}</button>`).join('') + `</div><div class="leg-info">${info}</div></li>`;
+}
+// Napis na przycisku i podsumowanie całej wyprawy.
+function renderStages() {
+  const btn = $('routeBtn'), st = state.planType === 'stages', wps = state.waypoints; if (btn.disabled) return;
+  const miss = st ? wps.slice(1).filter((_, k) => !legSegs(k + 1) && !state.legs.get(legKey(wps[k], wps[k + 1]))?.cands).length : 0;
+  btn.textContent = !st ? 'Wyznacz trasę' : miss && miss < wps.length - 1 ? `Wyznacz brakujące etapy (${miss})` : 'Wyznacz etapy';
+  const r = state.route, ready = st && !miss && r?.bounds.some(b => b.leg) && wps.length > 1;
+  if (!ready) { $('stageSum').innerHTML = ''; return; }
+  const sec = timeTo(r, r.lengthM), n = suggestDays(sec);
+  $('stageSum').innerHTML = `<div class="alert ok"><span>Razem <b>${G.km(r.lengthM)} km</b> i <b>${hours(sec)}</b> jazdy bez postojów.` +
+    (n > 1 && state.trip.days !== n ? ` To około ${n} dni.</span></div><button class="secondary wide" data-setdays="${n}">Podziel na ${n} dni</button>` : `${state.trip.days > 1 ? ` Podzielone na ${state.trip.days} dni.` : ''}</span></div>`);
+}
+$('stageSum').onclick = e => { const n = e.target.closest('[data-setdays]')?.dataset.setdays; if (!n) return; $('tripDays').value = n; $('tripDays').onchange(); renderStages(); document.querySelector('#tabs [data-tab=weather]').click(); };
+
+function legClick(b, i) {
+  if ($('routeBtn').disabled) return toast('Poczekaj, liczę etapy.');
+  const w = state.waypoints[i], a = state.waypoints[i - 1];
+  if (b.dataset.legtype) {
+    if (legType(w) === b.dataset.legtype) return;
+    const before = state.waypoints.map(x => ({ ...x })), had = groupLegs(state.route?.segments).legs.size;
+    w.leg = b.dataset.legtype;
+    if (had && state.legs.get(legKey(a, w))?.cands) applyStages(null, before); // był już policzony: wstawiamy od razu
+    return renderWaypoints();
+  }
+  const key = legKey(a, w), c = state.legs.get(key);
+  if (b.dataset.legdo === 'next') { c.idx = (c.idx + 1) % c.cands.length; applyStages(key); renderWaypoints(); }
+  if (b.dataset.legdo === 'more') runStages(i);
+}
+// Liczy brakujące etapy (albo szuka dalej dla jednego: `only`), a potem skleja trasę.
+const runStages = only => busy($('routeBtn'), async () => {
+  const btn = $('routeBtn'), wps = state.waypoints.map(w => ({ ...w })), n = wps.length - 1;
+  if (n < 1) throw new Error('Potrzebne są co najmniej 2 punkty.');
+  let bad = 0, force = null;
+  for (let i = 1; i <= n; i++) {
+    const a = wps[i - 1], b = wps[i], key = legKey(a, b), old = state.legs.get(key);
+    if (only ? i !== only : legSegs(i) || old?.cands) continue;
+    const say = t => btn.textContent = n > 1 ? `Etap ${i} z ${n}: ${t[0].toLowerCase()}${t.slice(1)}` : t;
+    say(`Szukam drogi ${LEGS[legType(b)].gen}`);
+    try { const cands = await planLeg(a, b, key, i, say, only ? old?.cands || knownLeg(i) : null); state.legs.set(key, { cands, idx: 0 }); force = key; }
+    catch (e) { console.warn('etap', i, e); bad++; if (!old?.cands) state.legs.set(key, { err: e.message }); else toast('❌ ' + e.message, 5000); }
+  }
+  if (bad) { if (!only) toast(`${bad === 1 ? 'Jeden etap się nie udał' : `Nieudane etapy: ${bad}`}. Pozostałe są zapamiętane, popraw go i spróbuj ponownie.`, 6000); return; }
+  if (wps.map(w => w.lat + legType(w)).join() !== state.waypoints.map(w => w.lat + legType(w)).join()) return; // plan zmienił się w trakcie
+  applyStages(only ? force : null);
+}).finally(renderWaypoints);
+
+// Etap z zapisanej trasy jako jedna z propozycji, żeby „Szukaj dalej” go nie zgubiło.
+function knownLeg(i) {
+  const segs = legSegs(i); if (!segs) return null;
+  const pts = segs.flatMap(s => s.pts); return [{ segs, pts, curv: G.bendiness(pts), look: null, distance: G.length(pts) }];
+}
+// Jeden etap → lista propozycji [{segs, curv, look}], najlepsza pierwsza.
+async function planLeg(a, b, key, i, say, old) {
+  const type = legType(b), A = [a.lat, a.lon], B = [b.lat, b.lon], short = w => w.name.split(',')[0], name = `${i}. ${short(a)} → ${short(b)}`;
+  if (type === 'track') {
+    const { parts } = trackLeg(A, B, state.layers.flatMap(l => l.tracks.map(t => ({ name: `${l.kind}: ${t.name}`, pts: t.pts })))), segs = [];
+    // Punkt obok śladu albo przerwa między śladami: dokładamy łącznik drogą.
+    const link = async (p, q) => { if (G.dist(p, q) < 80) return; say('Szukam dojazdu do śladu'); const r = (await S.osrmRoute([p, q]))[0]; if (r.pts.length > 1) segs.push({ type: 'road', name: 'Łącznik', pts: r.pts, v: r.v, leg: key }); };
+    let at = A;
+    for (const p of parts) { await link(at, p.pts[0]); segs.push({ type: 'track', kind: 'track', name: `${name}, ${p.name}`, pts: p.pts, leg: key }); at = p.pts.at(-1); }
+    await link(at, B);
+    return [{ segs, curv: G.bendiness(parts.flatMap(p => p.pts)), look: null }];
+  }
+  const list = sortRoads(await getCandidates([a, b], type, say), type), good = list.filter(c => !c.bad);
+  let top = (good.length ? good : list.slice(0, 1)).map(c => ({ segs: [{ type: 'road', kind: type, name: `${name}, ${LEGS[type].label.toLowerCase()}`, pts: c.pts, v: c.v, leg: key }], curv: c.curv, look: c.beauty?.score ?? null, beauty: c.beauty, distance: c.distance }));
+  if (old) { // „Szukaj dalej”: nowe drogi dokładamy do znanych, więc wynik może się tylko poprawić
+    for (const c of old) if (!c.beauty && c.pts) { judge(c, state.scene); c.look = c.beauty?.score ?? null; }
+    top = [...old, ...top].filter((c, k, l) => !l.slice(0, k).some(o => Math.abs(o.distance - c.distance) < c.distance * 0.005 && Math.abs(o.curv - c.curv) < 1));
+    if (top.every(c => c.beauty)) C.rank(top, type); else top.sort((x, y) => y.curv - x.curv);
+  }
+  return top.slice(0, 5);
+}
+// Wstawia etapy do trasy. `force`: klucz etapu, który bierzemy z nowo policzonych zamiast z obecnej trasy.
+function applyStages(force = null, before = null) {
+  const wps = state.waypoints, r = state.route, had = groupLegs(r?.segments).legs, fresh = k => (k === force || !had.has(k)) ? state.legs.get(k)?.cands?.[state.legs.get(k).idx].segs || null : null;
+  const segments = buildStages(wps, r?.segments, fresh) || buildStages(wps, [], k => { const c = state.legs.get(k); return c?.cands?.[c.idx].segs || null; });
+  if (!segments) return toast('Brakuje etapów. Stuknij „Wyznacz etapy”.');
+  layers.candidates.clearLayers();
+  const name = routeName(wps.length > 4 ? [wps[0], wps.at(-1)] : wps), next = { name, segments, source: '', fromPlan: true };
+  if (!had.size) setRoute(next, true);
+  else { pushHistory(before); setRoute(next, null); fitRoute(state.route.pts); if (state.fuelRaw) renderFuel(); }
+  toast(`${wps.length - 1 === 1 ? '1 etap' : `Etapy: ${wps.length - 1}`}, razem ${G.km(state.route.lengthM)} km`);
+}
+// Plan do zapisania razem z trasą, żeby po otwarciu dało się zmienić pojedynczy etap.
+const planOf = r => r?.segments.some(s => s.leg) && state.waypoints.length > 1 ? state.waypoints.map(({ lat, lon, name, leg }) => ({ lat, lon, name, leg })) : null;
 
 function selectCandidate(i) {
   const c = state.candidates[i];
@@ -536,7 +658,7 @@ function selectCandidate(i) {
   $('candidates').onclick = e => { const k = e.target.closest('[data-k]')?.dataset.k; if (k != null) selectCandidate(+k); };
   setRoute({
     name: c.title || routeName(state.waypoints),
-    pts: c.pts, offroad: false, source: c.source, fromPlan: !c.loop
+    segments: [{ type: 'road', name: c.title || routeName(state.waypoints), pts: c.pts, v: c.v, ...(!c.loop && $('mode').value === 'fast' ? { kind: 'fast' } : {}) }], source: c.source, fromPlan: !c.loop
   }, false);
   toast(`Wybrano: ${c.source}, ${G.km(c.distance)} km${c.beauty ? `, ${c.curv.toFixed(0)}°/km, widoki ${c.beauty.score}/100` : ''}`);
 }
@@ -585,6 +707,7 @@ function setRoute(route, fit = true) {
   drawRoute(fit !== null); renderPlaces();
   if (fit !== null) fitRoute(route.pts, fit ? 15 : 13);
   renderSummary(); renderEditor(); renderWhen(); renderSurface();
+  if (state.planType === 'stages') renderWaypoints();
   $('dragHint').classList.toggle('hidden', !route.segments.some(sg => sg.type === 'road'));
   $('sliceBox').classList.remove('hidden');
   $('sliceFrom').value = 0; $('sliceTo').value = Math.ceil(route.lengthM / 1000);
@@ -613,7 +736,8 @@ function renderSummary() {
 }
 // Z czego kolorujemy trasę: z nawierzchni (gdy sprawdzona), inaczej z podziału asfalt/teren.
 const colorRuns = r => r.surface ? r.surface.runs.map(x => ({ ...x, css: SURF[x.g].css }))
-  : r.bounds.map(b => ({ ...b, css: b.type === 'track' ? '--gravel' : '--tarmac' }));
+  : r.bounds.map(b => ({ ...b, css: segCss(b) }));
+const segCss = b => b.leg && b.kind ? LEGS[b.kind].css : b.type === 'track' ? '--gravel' : '--tarmac'; // etapy: kolor wg rodzaju drogi
 $('sumUndo').onclick = () => $('undoBtn').click();
 // Przyciski mapy (warstwy, zoom, lokalizacja) przesuwamy pod kartę trasy.
 function updateControlsOffset() {
@@ -685,6 +809,7 @@ function drawProfile() {
   const lbl = kind === 'ele' ? `wysokość ${Math.round(lo)}–${Math.round(hi)} m n.p.m.` : `zakręty wzdłuż trasy (max ${Math.round(hi)}°/km)`;
   $('profileLegend').innerHTML = `<span>${lbl}</span>` +
     (r.surface ? Object.keys(SURF).filter(k => r.surface.totals[k] >= 100).map(k => `<span><i style="background:var(${SURF[k].css})"></i>${SURF[k].label} ${kmTxt(r.surface.totals[k])} km</span>`).join('')
+      : r.bounds.some(b => b.leg) ? Object.keys(LEGS).filter(k => r.bounds.some(b => b.kind === k)).map(k => `<span><i style="background:var(${LEGS[k].css})"></i>${LEGS[k].label.toLowerCase()}</span>`).join('')
       : (r.bounds.some(b => b.type === 'road') ? '<span><i style="background:var(--tarmac)"></i>asfalt</span>' : '') +
         (r.bounds.some(b => b.type === 'track') ? '<span><i style="background:var(--gravel)"></i>teren</span>' : '')) +
     (state.fuel.length ? `<span>│ stacje (${state.fuel.length})</span>` : '');
@@ -698,7 +823,7 @@ function drawRoute(animate = true) {
   const casing = cssVar('--ink') || '#1E2B2B';
   L.polyline(r.pts, { color: casing, weight: 9, opacity: .35, lineCap: 'round', interactive: false }).addTo(layers.route);
   const runs = r.surface ? colorRuns(r).map(x => ({ css: x.css, pts: G.cut(r.pts, r.cum, x.from, x.to) }))
-    : r.segments.map(sg => ({ css: sg.type === 'track' ? '--gravel' : '--tarmac', pts: sg.pts }));
+    : r.segments.map(sg => ({ css: segCss(sg), pts: sg.pts }));
   for (const sg of runs) {
     const line = L.polyline(sg.pts, { renderer: svgRenderer, interactive: false, color: cssVar(sg.css), weight: 5.5, lineCap: 'round', lineJoin: 'round' }).addTo(layers.route);
     // animacja: długość ścieżki ustawiamy na 1000 "jednostek" i odsłaniamy ją przez CSS
@@ -706,8 +831,9 @@ function drawRoute(animate = true) {
     if (el && animate) { el.setAttribute('pathLength', '1000'); el.classList.add('route-draw');
       el.addEventListener('animationend', () => { el.classList.remove('route-draw'); el.removeAttribute('pathLength'); }, { once: true }); }
   }
-  // znaczniki co 50 km
-  for (let m = 50000; m < r.lengthM; m += 50000) {
+  // znaczniki co 50 km, na długich trasach rzadziej, żeby nie zasłaniały mapy
+  const every = r.lengthM > 12e5 ? 200000 : r.lengthM > 6e5 ? 100000 : 50000;
+  for (let m = every; m < r.lengthM; m += every) {
     L.marker(G.pointAt(r.pts, r.cum, m), { icon: L.divIcon({ className: '', html: `<span class="km-label">${m / 1000} km</span>`, iconSize: null }), interactive: false }).addTo(layers.route);
   }
 }
@@ -815,17 +941,22 @@ function renderSurface() {
 
 // ---------------- EDYTOR TRASY ----------------
 // Każda zmiana tworzy NOWĄ listę odcinków; poprzednią odkładamy na stos (history) — stąd „Cofnij”.
+function pushHistory(wps = null) {
+  const r = state.route;
+  state.history.push({ name: r.name, segments: r.segments, source: r.source, surface: r.surface, wps: wps || state.waypoints.map(w => ({ ...w })) });
+  if (state.history.length > 30) state.history.shift();
+}
 function editRoute(segments, label) {
   const r = state.route;
-  state.history.push({ name: r.name, segments: r.segments, source: r.source, surface: r.surface });
-  if (state.history.length > 30) state.history.shift();
-  setRoute({ name: r.name, segments, source: r.source, fromPlan: false }, null);
+  pushHistory();
+  setRoute({ name: r.name, segments, source: r.source, fromPlan: segments.some(s => s.leg) }, null);
   if (state.fuelRaw) renderFuel(); // stacje zostają na mapie po zmianie trasy
   toast('Zrobione: ' + label + '. Możesz cofnąć.', 3000);
 }
 $('undoBtn').onclick = () => {
   const prev = state.history.pop();
   if (!prev) return toast('Nie ma czego cofnąć.');
+  if (prev.segments.some(s => s.leg)) state.waypoints = prev.wps; // etapy: cofamy też wybór rodzaju drogi
   setRoute(prev, null); if (state.fuelRaw) renderFuel(); toast('Cofnięto.');
 };
 
@@ -833,7 +964,7 @@ function renderEditor() {
   const r = state.route;
   $('editBox').classList.toggle('hidden', !r);
   if (!r) return;
-  $('segList').innerHTML = r.bounds.map((b, i) => `<li><span class="swatch" style="background:${b.type === 'track' ? 'var(--gravel)' : 'var(--tarmac)'}"></span>
+  $('segList').innerHTML = r.bounds.map((b, i) => `<li><span class="swatch" style="background:var(${segCss(b)})"></span>
     <span class="grow">${esc(b.name || (b.type === 'track' ? 'Teren' : 'Asfalt'))}<div class="sub">${((b.to - b.from) / 1000).toFixed(1)} km ${b.type === 'track' ? 'terenu' : 'asfaltu'}, od km ${(b.from / 1000).toFixed(1)}</div></span>
     ${r.bounds.length > 1 ? `<button class="ghost" data-segdel="${i}" aria-label="usuń odcinek">✕</button>` : ''}</li>`).join('');
   $('undoBtn').disabled = !state.history.length;
@@ -858,7 +989,7 @@ async function roadBetween(points, avoid = null) {
     pool.forEach(c => c.shared = Math.round(G.sharedWith(c.pts, avoid) * 10));
     pool.sort((a, b) => a.shared - b.shared); // sort jest stabilny: przy remisie zostaje poprzednia kolejność
   }
-  return pool[0].pts;
+  return { pts: pool[0].pts, v: pool[0].v, ...(style === 'fast' && !avoid ? { kind: 'fast' } : {}) };
 }
 
 // Wskazywanie punktów na mapie: `n` stuknięć, potem wywołanie done(points).
@@ -897,8 +1028,8 @@ $('addApproach').onclick = () => busy($('addApproach'), async () => {
   let from = null;
   try { from = await locate(); } catch { }
   const go = async start => {
-    const pts = await roadBetween([start, r.pts[0]]);
-    editRoute([{ type: 'road', name: 'Dojazd asfaltem', pts }, ...r.segments], 'dodano dojazd');
+    const road = await roadBetween([start, r.pts[0]]);
+    editRoute([{ type: 'road', name: 'Dojazd asfaltem', ...road }, ...r.segments], 'dodano dojazd');
   };
   if (from) return go(from);
   toast('Brak lokalizacji — wskaż start na mapie.', 3000);
@@ -907,16 +1038,16 @@ $('addApproach').onclick = () => busy($('addApproach'), async () => {
 $('addReturn').onclick = () => busy($('addReturn'), async () => {
   const r = needRoute();
   const roads = r.segments.filter(sg => sg.type === 'road').flatMap(sg => sg.pts);
-  const pts = await roadBetween([r.pts[r.pts.length - 1], r.pts[0]], roads.length ? roads : null);
-  editRoute([...r.segments, { type: 'road', name: 'Powrót asfaltem', pts }], 'dodano powrót do startu');
+  const road = await roadBetween([r.pts[r.pts.length - 1], r.pts[0]], roads.length ? roads : null);
+  editRoute([...r.segments, { type: 'road', name: 'Powrót asfaltem', ...road }], 'dodano powrót do startu');
 });
 // Zjazd z trasy do punktu i z powrotem w to samo miejsce trasy.
 async function insertDetour(target, name) {
   const r = needRoute();
   const n = G.nearestOnLine(r.pts, target);
   const m = r.cum[n.i] + n.along, at = G.pointAt(r.pts, r.cum, m);
-  const there = await roadBetween([at, target]);
-  const back = await roadBetween([target, at]);
+  const { pts: there } = await roadBetween([at, target]);
+  const { pts: back } = await roadBetween([target, at]);
   const [before, after] = G.splitSegmentsAt(r.segments, m);
   editRoute([...before, { type: 'road', name, pts: [...there, ...back.slice(1)] }, ...after], `dodano ${name.toLowerCase()} (km ${(m / 1000).toFixed(0)})`);
 }
@@ -941,7 +1072,7 @@ $('bypass').onclick = () => { needRoute(); startPick(2, k => k ? 'Stuknij KONIEC
   const road = await roadBetween([pa, pb]);
   const [before] = G.splitSegmentsAt(r.segments, x);
   const [, after] = G.splitSegmentsAt(r.segments, y);
-  editRoute([...before, { type: 'road', name: 'Objazd asfaltem', pts: road }, ...after], `ominięto km ${(x / 1000).toFixed(1)}–${(y / 1000).toFixed(1)}`);
+  editRoute([...before, { type: 'road', name: 'Objazd asfaltem', ...road }, ...after], `ominięto km ${(x / 1000).toFixed(1)}–${(y / 1000).toFixed(1)}`);
 }, true); };
 
 $('editWeather').onclick = () => busy($('editWeather'), async () => {
@@ -1070,8 +1201,9 @@ function trackPopup(layer, ti, latlng) {
   L.popup({ maxWidth: 260 }).setLatLng(popupCtx.point).setContent(`
     <b>${esc(t.name)}</b><br>${layer.kind} · ${total.toFixed(0)} km · tu: km ${kmHere.toFixed(1)}
     <div class="popbtns">
-      <button data-pa="from">Jedź stąd do końca, ${(total - kmHere).toFixed(0)} km</button>
-      <button data-pa="rev">Jedź stąd do początku, ${kmHere.toFixed(0)} km</button>
+      ${state.planType === 'stages' ? '<button data-pa="stage">Dodaj jako punkt etapu</button>' : ''}
+      <button data-pa="from"${state.planType === 'stages' ? ' class="alt"' : ''}>Jedź stąd do końca, ${(total - kmHere).toFixed(0)} km</button>
+      <button data-pa="rev"${state.planType === 'stages' ? ' class="alt"' : ''}>Jedź stąd do początku, ${kmHere.toFixed(0)} km</button>
       <button data-pa="all" class="alt">Cały ślad</button>
       <button data-pa="go" class="alt">Wyznacz dojazd tutaj</button>
     </div>`).openOn(map);
@@ -1082,7 +1214,16 @@ document.addEventListener('click', async e => {
   const { layer, ti, kmHere, point } = popupCtx;
   const t = layer.tracks[ti], total = G.length(t.pts) / 1000;
   map.closePopup();
+  if (act === 'stage') {
+    const prev = state.waypoints.at(-1);
+    addWaypoint(point[0], point[1], `${layer.kind} km ${kmHere.toFixed(0)}, ${t.name}`);
+    const w = state.waypoints.at(-1); w.onTrack = `${layer.id}`;
+    if (prev?.onTrack === w.onTrack) { w.leg = 'track'; renderWaypoints(); } // dwa punkty na śladzie po kolei: między nimi teren
+    toast(w.leg === 'track' ? 'Dodano. Między tymi punktami pojedziesz terenem.' : 'Dodano. Teraz stuknij miejsce, w którym chcesz zjechać ze śladu.', 4000);
+    return;
+  }
   if (act === 'go') {
+    setPlanType('route');
     // dojazd: z mojej pozycji (albo z pierwszego punktu na liście) do miejsca na śladzie
     let start = null;
     try { const me = await locate(); start = { lat: me[0], lon: me[1], name: '📍 moja lokalizacja' }; } catch { }
@@ -1237,7 +1378,7 @@ function renderWhen() {
   }).join('');
 }
 const tripChanged = () => { renderWhen(); drawProfile(); if (state.weather.length) runWeather().catch(() => { }); };
-$('tripDays').onchange = () => { const n = Math.max(1, Math.min(14, Math.round(+$('tripDays').value) || 1)); state.trip = { ...state.trip, days: n, ends: null, lodging: {} }; tripChanged(); };
+$('tripDays').onchange = () => { const n = Math.max(1, Math.min(14, Math.round(+$('tripDays').value) || 1)); state.trip = { ...state.trip, days: n, ends: null, lodging: {} }; tripChanged(); renderStages(); };
 $('tripHour').onchange = () => { state.trip.hour = $('tripHour').value || '09:00'; tripChanged(); };
 let beds = [];
 $('dayList').onclick = e => {
@@ -1447,7 +1588,7 @@ Daj 4–12 punktów w kolejności jazdy (pierwszy = start, ostatni = meta; przy 
     } catch { }
     if (isFinite(use.lat) && isFinite(use.lon)) wps.push(use);
   }
-  state.waypoints = wps; renderWaypoints();
+  setPlanType('route'); state.waypoints = wps; renderWaypoints();
   setMode(json.tryb === 'fast' ? 'fast' : json.tryb === 'scenic' ? 'scenic' : 'very');
   $('aiOut').textContent = `${json.nazwa}\n\n${json.uwagi || ''}\n\nPunkty wstawione do zakładki Plan — wyznaczam trasę.`;
   document.querySelector('#tabs [data-tab=plan]').click();
@@ -1484,7 +1625,7 @@ $('saveSettings').onclick = () => {
     state.settings[k] = el.type === 'number' ? (parseFloat(el.value) || state.settings[k]) : el.value.trim();
   });
   state.settings.gmPerSeg = Math.max(1, Math.min(9, Math.round(state.settings.gmPerSeg)));
-  saveSettings(state.settings); state.wxCache = null; renderSettings(); renderSummary(); renderWhen(); applyTheme(); toast('Zapisano ustawienia.');
+  saveSettings(state.settings); state.wxCache = null; renderSettings(); renderSummary(); renderWaypoints(); renderWhen(); applyTheme(); toast('Zapisano ustawienia.');
 };
 $('ver').textContent = VERSION;
 
@@ -1493,11 +1634,13 @@ applyTheme(); setMode(state.settings.prefer);
 renderWaypoints();
 const reloadLayers = () => listLayers().then(l => { state.layers = l || []; drawLayers(); }).catch(err => console.warn('warstwy:', err));
 reloadLayers();
-library = initLibrary({ $, esc, ic, busy, toast, state, shareFiles, applyTheme, reloadLayers,
+library = initLibrary({ $, esc, ic, busy, toast, state, shareFiles, applyTheme, reloadLayers, planOf,
   openRoute(r) {
+    if (r.plan?.length > 1) { state.waypoints = r.plan.map(w => ({ ...w })); state.legs.clear(); setPlanType('stages'); } // trasa z etapów: wraca cały plan
+    else if (state.planType === 'stages') setPlanType('route');
     layers.candidates.clearLayers(); state.candidates = []; $('candidates').innerHTML = '';
     if (r.depart && new Date(r.depart) > new Date()) $('depart').value = $('depart2').value = r.depart; // miniony termin pomijamy
-    setRoute({ ...r, trip: r.trip || undefined }); setSheet('min');
+    setRoute({ ...r, trip: r.trip || undefined, fromPlan: !!r.plan }); setSheet('min');
   } });
 wideQuery.addEventListener?.('change', () => { updateControlsOffset(); map.invalidateSize(); });
 renderWhen(); renderPlaces(); library.fromHash();
