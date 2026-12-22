@@ -10,7 +10,8 @@
 //  - Overpass API + Nominatim         — stacje paliw z bazy OpenStreetMap
 //  - Anthropic (Claude)              — asystent AI; potrzebny WŁASNY klucz API
 
-import { sampleEvery } from './geo.js';
+import { sampleEvery, length } from './geo.js';
+import { mainShare } from './scenery.js';
 
 // ---------- pomocnik: kolejka, żeby nie przekraczać limitu 1 zapytanie/s ----------
 const lastCall = {};
@@ -50,13 +51,14 @@ async function getJsonOnce(url, opts, timeoutMs) {
 export async function osrmRoute(waypoints, { alternatives = false, exclude = null } = {}) {
   await throttle('osrm');
   const coords = waypoints.map(p => `${p[1].toFixed(6)},${p[0].toFixed(6)}`).join(';');
-  const q = new URLSearchParams({ overview: 'full', geometries: 'geojson', alternatives: alternatives ? '3' : 'false' });
+  const q = new URLSearchParams({ overview: 'full', geometries: 'geojson', alternatives: alternatives ? '3' : 'false', steps: 'true' }); // steps: opis z numerami dróg
   if (exclude) q.set('exclude', exclude);
   const j = await getJson(`https://router.project-osrm.org/route/v1/driving/${coords}?${q}`);
   if (j.code !== 'Ok') throw new Error('OSRM: ' + (j.message || j.code));
   return j.routes.map((r, i) => ({
     pts: r.geometry.coordinates.map(c => [c[1], c[0]]),
     distance: r.distance, duration: r.duration,
+    main: mainShare(r.legs), // udział autostrad, ekspresówek i krajówek
     legs: r.legs?.map(l => l.distance), // długości odcinków między punktami pośrednimi
     source: `OSRM${exclude ? ' bez autostrad' : ''}${i ? ' wariant ' + (i + 1) : ''}`
   }));
@@ -72,10 +74,16 @@ export async function brouterRoute(waypoints, profile = 'car-eco', alt = 0) {
   const f = j.features[0];
   return {
     pts: f.geometry.coordinates.map(c => [c[1], c[0], c[2] ?? null]),
+    main: brouterMain(j),
     distance: +f.properties['track-length'],
     duration: +f.properties['total-time'],
     source: `BRouter ${profile}${alt ? ' wariant ' + (alt + 1) : ''}`
   };
+}
+
+function brouterMain(j) {
+  try { let main = 0, all = 0; for (const w of parseWayTags(j)) { const L = length(w.pts); all += L; if (/^(motorway|trunk|primary)/.test(w.tags.highway)) main += L; else if (/^secondary/.test(w.tags.highway)) main += L * 0.35; } return main / all; }
+  catch { return 0; } // brak opisu dróg nie psuje trasy
 }
 
 // ---------- Nominatim (wyszukiwanie miejsc) ----------

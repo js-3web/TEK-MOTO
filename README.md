@@ -4,11 +4,11 @@ Prywatna aplikacja webowa (PWA) do planowania wyjazdów motocyklem. Działa na i
 
 **Nawigacja w trakcie jazdy odbywa się w innych aplikacjach:** OsmAnd (teren, ślady GPX, CarPlay) albo Google Maps (asfalt, CarPlay). TEK-MOTO służy do przygotowania trasy.
 
-## Co potrafi (wersja 0.7)
+## Co potrafi (wersja 0.8)
 
 | Zakładka | Funkcja |
 |---|---|
-| Plan | **Trasa do celu** (szybka, kręta, bardzo kręta) albo **losowa pętla** o zadanej długości i kierunku. Linię trasy można przytrzymać i przeciągnąć na inną drogę. Sprawdzanie nawierzchni i możliwych zakazów wjazdu |
+| Plan | **Trasa do celu** (szybka, kręta, **najładniejsza**: lasy, woda, pagórki, mało zabudowy i głównych dróg) albo **losowa pętla** o zadanej długości i kierunku. Linię trasy można przytrzymać i przeciągnąć na inną drogę. Sprawdzanie nawierzchni i możliwych zakazów wjazdu |
 | Teren | Ślady TET i RATS zapisane w telefonie, edytor odcinków: dojazd, powrót inną drogą, zjazd na stację, wycinanie, omijanie asfaltem, cofanie |
 | Termin | Pogoda na godzinę przejazdu, podpowiedź najlepszego dnia i godziny wyjazdu, zachód słońca, podział na dni z noclegami |
 | Po drodze | Stacje i plan tankowania, jedzenie, widoki, atrakcje, odpoczynek, kempingi, serwisy moto |
@@ -45,6 +45,7 @@ js/gpx.js             czytanie i zapis plików GPX (to zwykły XML)
 js/gmaps.js           budowa linków do Google Maps (limit 9 punktów na link)
 js/services.js        zapytania do usług: trasy, wyszukiwarka, pogoda, stacje, Claude
 js/time.js            słońce, podział na dni, ocena godziny wyjazdu
+js/scenery.js         ocena krajobrazu i szukanie najładniejszej trasy
 js/surface.js         nawierzchnia: dopasowanie trasy do dróg z OpenStreetMap
 js/share.js           pakowanie trasy do linku i kodów QR
 js/library.js         zakładka Trasy: zapisane trasy, kopia, wysyłanie i skanowanie
@@ -62,6 +63,8 @@ punkty → `services.js` pyta OSRM i BRouter → kilka wariantów → `geo.js` l
 **Jak działa „bardzo kręta”:** `geo.js → detourVariant` stawia punkty z boku prostej między Twoimi punktami (losowo w lewo lub w prawo, 12–24% długości odcinka). OSRM wyznacza trasę przez nie z pominięciem autostrad. `bendiness` liczy sumę łagodnych łuków na km, pomijając skręty na skrzyżowaniach, a `selfOverlap` odrzuca warianty z jazdą tam i z powrotem.
 
 **Jak działa edytor:** `geo.js → composeSegments / splitSegmentsAt / sliceSegments` operują na liście odcinków `{type, name, pts}`. Każda edycja w `app.js → editRoute` tworzy nową listę, a poprzednią odkłada na stos `state.history`. Na tym polega „Cofnij”. Czas przejazdu liczy `timeAt` osobno dla asfaltu i terenu.
+
+**Jak działa „Najładniejsza":** `scenery.js → loadField` pobiera mapę pokrycia terenu (CORINE) i wysokości, a `buildField` liczy dla każdej kratki przyrodę i rzeźbę. `scenicLines` ocenia 500 losowych przebiegów, najlepsze trafiają do OSRM, a `mutate` ulepsza zwycięzcę. Wagi oceny są w `WEIGHTS` — **ćwiczenie 3:** zwiększ `rel` (pagórki) kosztem `bends` i porównaj propozycje.
 
 **Jak działa przeciąganie trasy:** `app.js → lineDrag` łapie palec (przytrzymanie 0,3 s) lub mysz, a `dragRoute` przelicza tylko okolicę złapanego miejsca (`geo.js → dragWindow`). Reszta trasy zostaje bez zmian.
 
@@ -88,6 +91,8 @@ npm test                       # testy (wymaga Node.js 22+)
 | BRouter | warianty tras | publiczny serwer, bez gwarancji dostępności |
 | Nominatim | wyszukiwarka | max 1 zapytanie/s |
 | Open-Meteo | pogoda | darmowe niekomercyjnie, CC BY 4.0, < 10 000 zapytań/dzień |
+| CORINE Land Cover 2018 (EEA) | krajobraz | dane Copernicus, otwarte, z podaniem źródła |
+| Terrain Tiles (AWS) | wysokości | otwarte dane, z podaniem źródła |
 | Overpass API | stacje paliw | publiczny serwer, rozsądne użycie |
 | Anthropic API | asystent AI | płatne wg zużycia, własny klucz |
 

@@ -6,7 +6,7 @@
 const DEFAULTS = {
   theme: 'auto',        // auto = jak w telefonie; day / night
   maxDetour: 1.6,       // trasa kręta może być max 1,6× dłuższa od najkrótszej
-  variants: 10,         // ile objazdów sprawdzać w trybie "bardzo kręta"
+  variants: 10,         // ile objazdów sprawdzać w trybach "kręta" i "najładniejsza"
   speedRoad: 70,        // średnia prędkość na asfalcie, km/h (z postojami)
   speedOff: 35,         // średnia prędkość na szutrze/TET, km/h
   tank: 20,             // zbiornik Explorera XCx wg instrukcji: 20 l

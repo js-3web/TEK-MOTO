@@ -118,18 +118,20 @@
         <select id="mode" class="visually-hidden" tabindex="-1" aria-hidden="true">
           <option value="fast">Szybka</option>
           <option value="curvy">Kręta</option>
-          <option value="very" selected>Bardzo kręta</option>
+          <option value="very">Najbardziej kręta</option>
+          <option value="scenic" selected>Najładniejsza</option>
         </select>
         <button data-mode="fast" role="radio">Szybka</button>
-        <button data-mode="curvy" role="radio">Kręta</button>
-        <button data-mode="very" role="radio" class="on">Bardzo kręta</button>
+        <button data-mode="very" role="radio">Kręta</button>
+        <button data-mode="scenic" role="radio" class="on">Najładniejsza</button>
       </div>
       <button id="routeBtn" class="primary wide">Wyznacz trasę</button>
       <ul id="candidates" class="list cards"></ul>
       <div class="surfBox hidden"><button class="secondary wide surfBtn"><svg class="ic"><use href="#i-ground"/></svg>Sprawdź nawierzchnię</button><div class="surfOut"></div></div>
       <p id="dragHint" class="hint hidden">Chcesz jechać inną drogą? Przytrzymaj linię trasy na mapie i przeciągnij ją w to miejsce. Myszą wystarczy złapać i pociągnąć.</p>
-      <details class="howto"><summary>Jak działa trasa kręta?</summary>
-        <p>„Kręta” porównuje warianty z dwóch silników tras. „Bardzo kręta” sprawdza dodatkowo kilka objazdów bocznymi drogami i wybiera ten z największą liczbą łuków na kilometr. Skręty na skrzyżowaniach się nie liczą, a nawroty i trasy dłuższe niż limit z Opcji są odrzucane. Przerywane linie na mapie to pozostałe warianty — stuknij jedną, żeby ją wybrać.</p>
+      <details class="howto"><summary>Skąd wiadomo, co jest ładne?</summary>
+        <p>Aplikacja czyta mapę pokrycia terenu i wysokości. Najwyżej ocenia lasy przeplatane łąkami, okolice wody i pagórki. Odejmuje za zabudowę i główne drogi, dodaje za zakręty. Sprawdza setki przebiegów i pokazuje najlepsze, z oceną od 0 do 100.</p>
+        <p>To ocena krajobrazu, a nie zdjęć z drogi: nie wie o ekranach akustycznych, stanie asfaltu ani o tym, czy las zasłania widok. „Kręta” patrzy tylko na zakręty.</p>
       </details>
     </div>
 
@@ -147,7 +149,7 @@
           <button id="bypass" class="tile"><svg class="ic"><use href="#i-bypass"/></svg>Omiń asfaltem</button>
         </div>
         <label class="inline">Odcinki asfaltowe
-          <select id="roadStyle"><option value="fast">najszybsze</option><option value="curvy">kręte</option></select></label>
+          <select id="roadStyle"><option value="fast">najszybsze</option><option value="curvy">kręte</option><option value="scenic">najładniejsze</option></select></label>
         <label class="inline">Start <input id="depart2" type="datetime-local"></label>
         <div class="pair">
           <button id="editWeather" class="secondary"><svg class="ic"><use href="#i-weather"/></svg>Pogoda</button>
@@ -290,8 +292,8 @@
       <p id="rangeInfo" class="callout"></p>
       <div class="section-head"><h3>Planowanie</h3></div>
       <div class="grid">
-        <label>Kręta: maks. × najkrótszej<input id="s-maxDetour" type="number" step="0.1" min="1"></label>
-        <label>Bardzo kręta: wariantów<input id="s-variants" type="number" min="3" max="20"></label>
+        <label>Kręta i ładna: maks. × najkrótszej<input id="s-maxDetour" type="number" step="0.1" min="1"></label>
+        <label>Ile dróg sprawdzać<input id="s-variants" type="number" min="3" max="20"></label>
         <label>Pogoda co (km)<input id="s-weatherStepKm" type="number"></label>
         <label>Odcinek Google (km)<input id="s-gmSegKm" type="number"></label>
         <label>Punkty w linku Google<input id="s-gmPerSeg" type="number" min="1" max="9"></label>
@@ -300,7 +302,7 @@
       <label>Klucz API Anthropic<input id="s-apiKey" type="password" placeholder="sk-ant-..." autocomplete="off"></label>
       <label>Model<input id="s-model" type="text"></label>
       <button id="saveSettings" class="primary wide">Zapisz ustawienia</button>
-      <p class="hint">Klucz zostaje tylko w tym telefonie i trafia wyłącznie do api.anthropic.com. Mapy © autorzy OpenStreetMap, OpenTopoMap. Trasy: OSRM, BRouter. Pogoda: Open-Meteo. Pismo: Barlow (SIL OFL). Kody QR: qrcode-generator (MIT), jsQR (Apache 2.0). Wersja <span id="ver"></span>.</p>
+      <p class="hint">Klucz zostaje tylko w tym telefonie i trafia wyłącznie do api.anthropic.com. Mapy © autorzy OpenStreetMap, OpenTopoMap. Trasy: OSRM, BRouter. Krajobraz: CORINE Land Cover 2018, © Unia Europejska, Copernicus/EEA. Wysokości: Terrain Tiles (Mapzen, AWS Open Data). Pogoda: Open-Meteo. Pismo: Barlow (SIL OFL). Kody QR: qrcode-generator (MIT), jsQR (Apache 2.0). Wersja <span id="ver"></span>.</p>
     </div>
   </section>
 
