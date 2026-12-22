@@ -4,7 +4,7 @@
 // Mapy i API NIE są tu zapisywane — regulamin kafelków OSM zabrania pobierania map "na zapas".
 // Po każdej zmianie plików aplikacji podbij numer wersji poniżej.
 
-const CACHE = 'tekmoto-v0.7.1';
+const CACHE = 'tekmoto-v0.7.2';
 const FILES = [
   './', 'index.html', 'css/app.css', 'css/fonts.css', 'manifest.webmanifest',
   'js/app.js', 'js/geo.js', 'js/gpx.js', 'js/gmaps.js', 'js/services.js', 'js/store.js', 'js/time.js', 'js/surface.js', 'js/share.js', 'js/library.js',
@@ -17,7 +17,7 @@ const FILES = [
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys()
@@ -30,7 +30,10 @@ self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   e.respondWith(
-    fetch(e.request).then(res => {
+    // 'no-cache' = zapytaj serwer, czy plik się zmienił. Bez tego przeglądarka mogłaby przez
+    // 10 minut podawać starą kopię i wymieszać pliki z dwóch wersji aplikacji.
+    fetch(url.href, { cache: 'no-cache' }).then(res => {
+      if (!res.ok) return res;
       const copy = res.clone();
       caches.open(CACHE).then(c => c.put(e.request, copy));
       return res;
