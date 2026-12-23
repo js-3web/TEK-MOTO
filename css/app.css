@@ -402,3 +402,4 @@ ol.wp.stages li:not(.leg) { border-bottom: 0; }
   #nav.zoomed #navZoom { border-bottom-width: 0; border-right: 4px solid #00573A; } .navstats .stat b { font-size: 26px; } #navThen { display: none; } .navbtns .ic { display: none; } .navbtns { gap: 6px; }
 }
 @media (min-width: 900px) and (min-height: 561px) { #navMid { flex-direction: row; } #nav.zoomed #navZoom { flex-basis: 50%; border-bottom-width: 0; border-right: 4px solid #00573A; } }
+body.driving #toast { z-index: 3100; bottom: calc(150px + var(--safe-b)); left: 50%; }

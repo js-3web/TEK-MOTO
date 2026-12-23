@@ -234,7 +234,7 @@ export function initNav(ctx) {
   let sure = 0; // koniec jazdy wymaga dwóch stuknięć, żeby rękawica nie wyłączyła nawigacji przypadkiem
   $('navStop').onclick = () => { const b = $('navStop').querySelector('span'); if (J?.end || J?.demo || Date.now() - sure < 4000) { b.textContent = 'Zakończ'; sure = 0; return stop(); } sure = Date.now(); b.textContent = 'Na pewno?'; setTimeout(() => { b.textContent = 'Zakończ'; }, 4000); };
   $('navFast').onclick = () => { J.rate = J.rate === 1 ? 4 : 1; $('navFast').textContent = J.rate === 1 ? 'Szybciej ×4' : 'Zwykłe tempo'; };
-  $('navNext').onclick = () => { const x = J.main.mans.find(k => k.m > J.sim + 60); if (!x) return toast('Dalej nie ma już skrętów.'); J.sim = J.m = J.disp = J.mainM = Math.max(J.sim, x.m - 420); J.cam = null; };
+  $('navNext').onclick = () => { const x = J.main.mans.find(k => k.m - 420 > J.sim); if (!x) return toast('To był ostatni przeskok, dalej jedź do końca trasy.'); J.sim = J.m = J.disp = J.mainM = x.m - 420; J.cam = null; };
   document.addEventListener('visibilitychange', () => {
     if (!J) return; if (document.hidden) { J.hid = Date.now(); return; }
     stayAwake(); J.simT = performance.now(); if (!J.demo && Date.now() - J.hid > 10000) { J.m = null; toast('Nawigacja stała, gdy aplikacja była schowana. Szukam Cię na trasie.', 5000); }
