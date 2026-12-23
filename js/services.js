@@ -315,3 +315,22 @@ export async function askClaude({ apiKey, model, system, prompt, maxTokens = 150
   }, 120000);
   return (j.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n');
 }
+
+// ---------------- WSKAZÓWKI DO NAWIGACJI ----------------
+// Pytamy OSRM o manewry na naszej trasie: punkty leżą na niej co 2–3 km, a `bearings` mówi,
+// w którą stronę jedziemy (ważne na drogach dwujezdniowych).
+const osrmCoords = pts => pts.map(p => `${p[1].toFixed(6)},${p[0].toFixed(6)}`).join(';');
+async function osrmAsk(pts, q, bearings) {
+  const url = b => `https://router.project-osrm.org/route/v1/driving/${osrmCoords(pts)}?${new URLSearchParams({ steps: 'true', ...q, ...(b ? { bearings: b } : {}) })}`;
+  await throttle('osrm');
+  let j; try { j = await getJson(url(bearings)); }
+  catch (e) { if (!bearings || e.network || !/ 400/.test(e.message)) throw e; await throttle('osrm'); j = await getJson(url(null)); } // brak drogi w tym kierunku: pytamy bez niego
+  if (j.code !== 'Ok') throw new Error('OSRM: ' + (j.message || j.code));
+  return j;
+}
+export const guideSteps = (pts, brg) => osrmAsk(pts, { overview: 'false', continue_straight: 'true' }, brg.map(b => `${b},50`).join(';'));
+// Droga z miejsca, w którym jesteś, do punktu na trasie (po zjechaniu z niej).
+export async function backToRoute(from, to, heading) {
+  const j = await osrmAsk([from, to], { overview: 'full', geometries: 'geojson' }, heading == null ? null : `${Math.round(heading) % 360},70;`), r = j.routes[0];
+  return { pts: r.geometry.coordinates.map(c => [c[1], c[0]]), distance: r.distance, duration: r.duration, steps: r.legs.flatMap(l => l.steps) };
+}

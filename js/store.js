@@ -18,6 +18,7 @@ const DEFAULTS = {
   gmSegKm: 80,          // długość odcinka linku Google Maps
   gmPerSeg: 9,          // punkty pośrednie w linku (max 9)
   weatherStepKm: 25,    // co ile km sprawdzać pogodę
+  navVoice: true,       // nawigacja mówi, gdzie skręcić
   apiKey: '',
   model: 'claude-sonnet-5-5'
 };
@@ -56,7 +57,18 @@ async function tx(mode, fn, store = 'routes') {
 }
 export const saveRoute = r => tx('readwrite', s => s.put(r));
 export const deleteRoute = id => tx('readwrite', s => s.delete(id));
-export const listRoutes = () => tx('readonly', s => s.getAll());
+const isNav = r => typeof r.id === 'string' && r.id.startsWith('nav:');
+export const listRoutes = async () => (await tx('readonly', s => s.getAll())).filter(r => !isNav(r));
+
+// Dane nawigacji leżą w tej samej szufladzie, z przedrostkiem „nav:”, i nie widać ich na liście tras:
+// nav:last = trasa ostatniej jazdy (do wznowienia), nav:g:… = wskazówki skrętów, żeby działały bez zasięgu.
+export const putNav = (id, data) => tx('readwrite', s => s.put({ ...data, id: 'nav:' + id, t: Date.now() }));
+export const getNav = id => tx('readonly', s => s.get('nav:' + id));
+export const dropNav = id => tx('readwrite', s => s.delete('nav:' + id));
+export async function trimNav(keep = 25) {
+  const old = (await tx('readonly', s => s.getAll())).filter(r => isNav(r) && r.id.startsWith('nav:g:')).sort((a, b) => b.t - a.t).slice(keep);
+  for (const r of old) await tx('readwrite', s => s.delete(r.id));
+}
 
 // Warstwy terenowe: {id, kind: 'TET'|'RATS'|'inne', name, tracks:[{name, pts}], added}
 export const saveLayer = l => tx('readwrite', s => s.put(l), 'layers');

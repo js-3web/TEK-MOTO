@@ -15,9 +15,10 @@ import { SURF, matchSurface } from './surface.js';
 import * as C from './scenery.js';
 import { LEGS, legType, legKey, groupLegs, legWhole, buildStages, trackLeg, suggestDays } from './stages.js';
 import { initLibrary } from './library.js';
+import { initNav } from './nav.js';
 import { loadSettings, saveSettings, saveLayer, deleteLayer, listLayers } from './store.js';
 
-const VERSION = '0.10.0';
+const VERSION = '0.11.0';
 const $ = id => document.getElementById(id);
 // ikona z zestawu w index.html (<symbol id="i-...">)
 const ic = name => `<svg class="ic"><use href="#i-${name}"/></svg>`;
@@ -1647,4 +1648,6 @@ renderWhen(); renderPlaces(); library.fromHash();
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(err => console.warn('SW:', err));
 }
-window.__tekmoto = { state, map, G }; // do testów i podglądu w konsoli
+const nav = initNav({ $, esc, toast, state, save: () => saveSettings(state.settings),
+  dayCuts: r => state.trip.days > 1 ? [0, ...schedule(r).ends] : [0, r.lengthM] });
+window.__tekmoto = { state, map, G, nav }; // do testów i podglądu w konsoli

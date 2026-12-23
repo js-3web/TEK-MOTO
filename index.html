@@ -54,6 +54,10 @@
       <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-5.700-5.700L12 7"/><path d="M14 10a4 4 0 0 0-6-.5l-3 3a4 4 0 0 0 5.700 5.700L12 17"/></symbol>
       <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z"/></symbol>
       <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3l2.700 5.800 6.300.8-4.600 4.400 1.200 6.300L12 17.200 6.400 20.300l1.200-6.300L3 9.600l6.300-.8z"/></symbol>
+      <symbol id="i-nav" viewBox="0 0 24 24"><path d="M12 3l7.500 18L12 16.800 4.500 21z"/></symbol>
+      <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9.500v5h3.500L13 19V5L7.500 9.500z"/><path d="M16.500 9a4.200 4.200 0 0 1 0 6M19 6.500a8 8 0 0 1 0 11"/></symbol>
+      <symbol id="i-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15.500 8.500l-2 5-5 2 2-5z"/></symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
       <symbol id="i-ground" viewBox="0 0 24 24"><path d="M3 8h18M3 13h18"/><path d="M6 17.500h.01M11 17h.01M16 18h.01M8 21h.01M14 21h.01M19 21h.01"/></symbol>
     </defs>
   </svg>
@@ -64,6 +68,7 @@
   <header id="summary" class="hidden">
     <div class="trip-head">
       <div id="sumName">—</div>
+      <button id="goBtn" class="gobtn"><svg class="ic"><use href="#i-nav"/></svg>Jedź</button>
       <button id="sumUndo" class="iconbtn hidden" aria-label="Cofnij ostatnią zmianę trasy"><svg class="ic"><use href="#i-undo"/></svg></button>
       <button id="sumToggle" class="iconbtn" aria-label="Pokaż lub ukryj profil trasy" aria-expanded="true"><svg class="ic"><use href="#i-chev"/></svg></button>
     </div>
@@ -232,6 +237,9 @@
 
     <div class="tab" id="tab-export">
       <div id="exportWhat" class="callout"></div>
+      <div class="section-head"><h3>Nawigacja w tej aplikacji</h3></div>
+      <button id="goBtn2" class="primary wide"><svg class="ic"><use href="#i-nav"/></svg>Jedź z TEK-MOTO</button>
+      <p class="hint">Prowadzi po trasie głosem i pokazuje zbliżenie każdego skrzyżowania. Telefon musi mieć włączony ekran. Z telefonem w kieszeni i na CarPlay użyj OsmAnd.</p>
       <div class="section-head"><h3>OsmAnd</h3></div>
       <div id="exportCheck"></div>
       <button id="gpxExport" class="primary wide"><svg class="ic"><use href="#i-export"/></svg>Wyślij trasę, jeden plik GPX</button>
@@ -315,6 +323,35 @@
   </section>
 
   <div id="pickBar" class="hidden"><span id="pickText"></span><button id="pickCancel">Anuluj</button></div>
+  <!-- Okno przed startem nawigacji -->
+  <dialog id="navDlg" class="dlg" aria-labelledby="navDlgT">
+    <div class="section-head"><h3 id="navDlgT">Nawigacja</h3><button id="navClose" class="iconbtn" aria-label="Zamknij"><svg class="ic"><use href="#i-stop"/></svg></button></div>
+    <p id="navPrep" class="callout" role="status"></p>
+    <label class="inline hidden" id="navDayRow">Co jedziemy<select id="navDay"></select></label>
+    <label class="inline">Wskazówki głosem<input id="navSound" type="checkbox" checked></label>
+    <button id="navGo" class="primary wide"><svg class="ic"><use href="#i-nav"/></svg>Ruszaj</button>
+    <button id="navTry" class="secondary wide">Jazda na próbę, bez GPS</button>
+    <p class="hint">Zostaw aplikację na ekranie: po zablokowaniu telefonu iPhone zatrzymuje nawigację. Drgania dużego silnika mogą uszkodzić aparat iPhone'a, więc jeśli go mocujesz, to tylko w uchwycie z tłumikiem i na krótko.</p>
+    <p id="navLock" class="hint hidden">Ten telefon nie pozwala stronie utrzymać włączonego ekranu. Ustaw Autoblokadę na „Nigdy” albo zaktualizuj system do iOS 18.4 lub nowszego.</p>
+  </dialog>
+  <div id="navResume" class="hidden" role="status"><span id="navResumeTxt"></span><button id="navResumeGo" class="primary">Wznów</button><button id="navResumeNo" aria-label="Odrzuć"><svg class="ic"><use href="#i-stop"/></svg></button></div>
+
+  <!-- Ekran jazdy -->
+  <div id="nav" class="hidden" role="application" aria-label="Nawigacja">
+    <div id="navTop"><div id="navIcon"></div>
+      <div class="navwhat"><div class="navdist"><b id="navDist">0</b><small id="navUnit">m</small><span id="navThen"></span></div><div id="navMan"></div><div id="navRoad"></div></div></div>
+    <div id="navMid">
+      <div id="navZoom" aria-hidden="true"><canvas id="navZT" class="navtiles"></canvas><canvas id="navZO"></canvas><i id="navBar"></i></div>
+      <div id="navMain"><canvas id="navT" class="navtiles"></canvas><canvas id="navO"></canvas>
+        <div id="navMsg" role="status"></div><div id="navNote"></div>
+        <div id="navDemo" class="hidden"><span>Jazda na próbę</span><button id="navNext">Do skrętu</button><button id="navFast">Szybciej ×4</button></div>
+        <small class="navcopy">© OpenStreetMap</small></div>
+    </div>
+    <div id="navBot">
+      <div class="navstats"><div class="stat"><b id="navSpeed">0</b><span>km/h</span></div><div class="stat"><b id="navLeft">0</b><span>zostało</span></div><div class="stat"><b id="navEta">–</b><span>na miejscu</span></div></div>
+      <div class="navbtns"><button id="navVoice"><svg class="ic"><use href="#i-sound"/></svg><span>Głos</span></button><button id="navNorth"><svg class="ic"><use href="#i-compass"/></svg><span>Kierunek</span></button><button id="navStop"><svg class="ic"><use href="#i-stop"/></svg><span>Zakończ</span></button></div>
+    </div>
+  </div>
   <dialog id="qrDlg" aria-labelledby="qrTitle">
     <div class="section-head"><h3 id="qrTitle"></h3><button id="qrClose" class="ghost">Zamknij</button></div>
     <canvas id="qrCanvas" aria-label="Kod QR z trasą"></canvas><video id="qrVideo" class="hidden" playsinline muted></video>
