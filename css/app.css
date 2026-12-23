@@ -403,3 +403,11 @@ ol.wp.stages li:not(.leg) { border-bottom: 0; }
 }
 @media (min-width: 900px) and (min-height: 561px) { #navMid { flex-direction: row; } #nav.zoomed #navZoom { flex-basis: 50%; border-bottom-width: 0; border-right: 4px solid #00573A; } }
 body.driving #toast { z-index: 3100; bottom: calc(150px + var(--safe-b)); left: 50%; }
+
+/* Dotyk na mapie w czasie jazdy: gesty obsługuje aplikacja, nie przeglądarka */
+#navMid { touch-action: none; }
+#navScale { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); display: grid; gap: 8px; }
+#navScale button { width: 54px; height: 54px; padding: 0; font-size: 30px; line-height: 1; font-weight: 600; background: var(--card); box-shadow: var(--shadow); }
+#navBack { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); min-height: 54px; display: inline-flex; align-items: center; gap: 7px; padding: 6px 16px 6px 12px; background: var(--signal); color: var(--signal-ink); border: 0; font-weight: 700; box-shadow: var(--shadow); }
+#navBack.hidden { display: none; }
+#nav.zoomed #navScale, #nav.zoomed #navBack { top: 10px; transform: none; }

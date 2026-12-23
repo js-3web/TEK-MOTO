@@ -33,6 +33,12 @@ export function prepLine(path) {
   return { X, Y, box };
 }
 
+// Kamera, która pokazuje punkt świata `w` dokładnie w miejscu ekranu (sx, sy). Na tym opiera się dotyk:
+// punkt mapy, który złapałeś palcem, ma zostać pod palcem także po zmianie skali.
+export function camHolding(w, sx, sy, z, rot, W, H) {
+  const S = 256 * 2 ** z, a = -rot * Math.PI / 180, u = sx - W / 2, v = sy - H / 2;
+  return { x: w[0] - (u * Math.cos(a) + v * Math.sin(a)) / S, y: w[1] - (-u * Math.sin(a) + v * Math.cos(a)) / S, z, rot, ax: .5, ay: .5 };
+}
 export class View {
   constructor(tileCanvas, topCanvas) { this.tc = tileCanvas; this.oc = topCanvas; this.t = tileCanvas.getContext('2d'); this.o = topCanvas.getContext('2d'); this.w = this.h = 0; }
   size() {
@@ -47,6 +53,7 @@ export class View {
   }
   xy(X, Y) { const dx = (X - this.cam.x) * this.S, dy = (Y - this.cam.y) * this.S; return [this.cam.ax * this.w + dx * this.cos - dy * this.sin, this.cam.ay * this.h + dx * this.sin + dy * this.cos]; }
   at(p) { return this.xy(...merc(p)); }
+  world(sx, sy) { const u = sx - this.cam.ax * this.w, v = sy - this.cam.ay * this.h; return [this.cam.x + (u * this.cos + v * this.sin) / this.S, this.cam.y + (-u * this.sin + v * this.cos) / this.S]; } // odwrotność xy()
   frame() { // prostokąt świata widoczny na ekranie
     const xs = [], ys = [];
     for (const [sx, sy] of [[0, 0], [this.w, 0], [0, this.h], [this.w, this.h]]) { const u = sx - this.cam.ax * this.w, v = sy - this.cam.ay * this.h; xs.push(this.cam.x + (u * this.cos + v * this.sin) / this.S); ys.push(this.cam.y + (-u * this.sin + v * this.cos) / this.S); }
@@ -69,9 +76,10 @@ export class View {
   stroke(width, color) { const c = this.o; c.lineWidth = width; c.strokeStyle = color; c.lineJoin = 'round'; c.lineCap = 'round'; c.stroke(); }
   route(path, split, col) { // split: metr, do którego trasa jest już przejechana
     const c = this.o, L = path.line ??= prepLine(path), [a, b, cc, d] = this.frame(), done = new Path2D(), todo = new Path2D(); let cut = 0;
+    const skip = Math.max(1, Math.floor(1.2 / this.S / (Math.abs(path.len) / path.pts.length / KM_EQ || 1))); // przy oddalonej mapie co któryś punkt: gęściej i tak nie widać
     if (split > 0) { let lo = 0, hi = path.cum.length - 1; while (hi - lo > 1) { const k = (lo + hi) >> 1; if (path.cum[k] <= split) lo = k; else hi = k; } cut = lo; }
     const mid = merc(pointAt(path.pts, path.cum, split));
-    const add = (P, s, e) => { if (e <= s) return; let [x, y] = this.xy(L.X[s], L.Y[s]); P.moveTo(x, y); for (let i = s + 1; i <= e; i++) { [x, y] = this.xy(L.X[i], L.Y[i]); P.lineTo(x, y); } };
+    const add = (P, s, e) => { if (e <= s) return; let [x, y] = this.xy(L.X[s], L.Y[s]); P.moveTo(x, y); for (let i = s + 1; i < e; i += skip) { [x, y] = this.xy(L.X[i], L.Y[i]); P.lineTo(x, y); } [x, y] = this.xy(L.X[e], L.Y[e]); P.lineTo(x, y); };
     for (const q of L.box) { if (q.c < a || q.a > cc || q.d < b || q.b > d) continue; if (cut > q.s) add(done, q.s, Math.min(q.e, cut)); if (cut < q.e) add(todo, Math.max(q.s, cut + 1), q.e); }
     if (cut + 1 < L.X.length) { const [x, y] = this.xy(...mid), [u, v] = this.xy(L.X[cut], L.Y[cut]), [s, t] = this.xy(L.X[cut + 1], L.Y[cut + 1]); done.moveTo(u, v); done.lineTo(x, y); todo.moveTo(x, y); todo.lineTo(s, t); }
     c.lineJoin = c.lineCap = 'round';

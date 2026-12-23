@@ -6,7 +6,7 @@
 import * as G from './geo.js';
 import * as S from './services.js';
 import * as N from './navlogic.js';
-import { View, merc, zoomForSpan } from './navmap.js';
+import { View, merc, zoomForSpan, camHolding } from './navmap.js';
 import { putNav, getNav, dropNav, trimNav } from './store.js';
 
 const POS = 'tekmoto.navpos';
@@ -29,6 +29,7 @@ const plate = ref => { const r = ref.replace(/^(DK|DW)\s?/, ''); return `<b clas
 
 export function initNav(ctx) {
   const { $, esc, toast, state, dayCuts } = ctx;
+  const fingers = new Map(); let grab = null; // palce na mapie
   let J = null, main = null, zoom = null, raf = 0, watch = null, lock = null, prep = null;
   const settings = () => state.settings, saySet = k => settings()[k];
 
@@ -86,7 +87,8 @@ export function initNav(ctx) {
   function start(p, { demo = false, from = null } = {}) {
     if (!main) { main = new View($('navT'), $('navO')); zoom = new View($('navZT'), $('navZO')); }
     settings().navVoice = $('navSound').checked; ctx.save();
-    J = { main: p, path: p, m: from, mainM: from ?? 0, disp: from ?? 0, v: 0, head: null, fix: null, off: null, demo, rate: 1, voice: settings().navVoice, north: false, pos: null, cam: null, t0: Date.now() };
+    J = { main: p, path: p, m: from, mainM: from ?? 0, disp: from ?? 0, v: 0, head: null, fix: null, off: null, demo, rate: 1, voice: settings().navVoice, north: false, pos: null, cam: null, t0: Date.now(), userZ: null, free: null, jz: 0 };
+    fingers.clear(); grab = null; ui.free();
     $('nav').classList.remove('hidden'); document.body.classList.add('driving'); $('navDemo').classList.toggle('hidden', !demo); $('navNote').textContent = '';
     ui.voice(); ui.north(); $('navMsg').textContent = demo ? '' : 'Szukam sygnału GPS…'; $('navMsg').classList.remove('good');
     talk(demo ? 'Jazda na próbę.' : 'Ruszamy. Szerokiej drogi.'); // pierwsze zdanie w reakcji na dotyk odblokowuje głos na iPhonie
@@ -192,16 +194,20 @@ export function initNav(ctx) {
     const sec = p === J.main ? T(p.len) - T(J.disp) : Math.max(0, p.join0 - J.disp) / 13 + T(J.main.len) - T(Math.max(J.disp, p.join0) - p.shift);
     put('navDist', n); put('navUnit', u); put('navSpeed', String(Math.round(J.v * 3.6))); put('navLeft', N.showDist(rem).join(' '));
     put('navEta', new Date(Date.now() + sec * 1000).toLocaleTimeString('pl', { hour: '2-digit', minute: '2-digit' }));
-    const show = on && x.kind !== 'end' && d <= N.zoomFrom(J.v) && !J.end; if (show !== J.zoomed) { J.zoomed = show; J.zc = null; $('nav').classList.toggle('zoomed', show); if (show) J.zd = Math.max(d, 60); }
+    const show = on && x.kind !== 'end' && d <= N.zoomFrom(J.v) && !J.end; if (show !== J.zoomed) { J.zoomed = show; J.zc = null; J.jz = 0; $('nav').classList.toggle('zoomed', show); if (show) J.zd = Math.max(d, 60); }
     if (show) $('navBar').style.transform = `scaleX(${Math.min(1, d / J.zd).toFixed(3)})`;
   }
   const put = (id, t) => { const e = $(id); if (e.textContent !== t) e.textContent = t; };
   function draw(p, pos, dir, on, dt) {
     const redraw = () => { }, [X, Y] = merc(pos), kmh = J.v * 3.6, wantZ = kmh > 100 ? 14.7 : kmh > 70 ? 15.3 : kmh > 35 ? 15.9 : 16.4, wantR = J.north ? 0 : dir;
-    const c = J.cam ??= { z: wantZ, rot: wantR }; c.z = lerp(c.z, wantZ, 1 - Math.exp(-dt * .8)); c.rot = (c.rot + N.angDiff(c.rot, wantR) * (1 - Math.exp(-dt * 3)) + 360) % 360;
+    const c = J.cam ??= { z: wantZ, rot: wantR }; c.z = lerp(c.z, J.userZ ?? wantZ, 1 - Math.exp(-dt * (J.userZ == null ? .8 : 14)));
+    // Oglądasz inny fragment mapy: podczas jazdy po 12 s bez dotyku wracamy do Twojej pozycji.
+    if (J.free && !fingers.size && performance.now() - J.touched > 12000 && J.v > 3) { J.free = null; ui.free(); }
+    c.rot = (c.rot + N.angDiff(c.rot, wantR) * (1 - Math.exp(-dt * 3)) + 360) % 360;
     const col = { line: '#1D5FC4', edge: '#fff', done: 'rgba(90,104,100,.55)', w: 11 };
     if (main.size()) {
-      main.begin({ x: X, y: Y, z: c.z, rot: c.rot, ax: .5, ay: J.north ? .5 : .72 }); main.tiles(redraw);
+      if (J.free) c.rot = J.free.rot;
+      main.begin(J.free || { x: X, y: Y, z: c.z, rot: c.rot, ax: .5, ay: J.north ? .5 : .72 }); main.tiles(redraw);
       if (p !== J.main) main.route(J.main, 0, { ...col, line: '#7FA3D9', w: 7 });
       main.route(p, on ? J.disp : 0, col);
       if (!on && J.pos) { const n = N.project(J.main, J.pos), o = main.o; o.setLineDash([4, 12]); o.beginPath(); o.moveTo(...main.at(J.pos)); o.lineTo(...main.at(G.pointAt(J.main.pts, J.main.cum, n.m))); main.stroke(6, '#C92A2A'); o.setLineDash([]); }
@@ -210,8 +216,8 @@ export function initNav(ctx) {
     }
     if (J.zoomed && zoom.size()) {
       // Zbliżenie z góry: kadr stoi na skrzyżowaniu, droga dojazdu biegnie pionowo, a motocykl wjeżdża od dołu.
-      const x = J.x, at = G.pointAt(p.pts, p.cum, x.m), R = Math.max(70, Math.min(230, J.d * 1.05 + 30)), z = Math.min(18.8, zoomForSpan(at[0], R * 2, Math.min(zoom.w, zoom.h)));
-      const zc = J.zc ??= { z, rot: J.north ? 0 : N.dirAt(p, Math.max(0, x.m - 60), 45) }; zc.z = lerp(zc.z, z, 1 - Math.exp(-dt * 3));
+      const x = J.x, at = G.pointAt(p.pts, p.cum, x.m), R = Math.max(70, Math.min(230, J.d * 1.05 + 30)), z = Math.min(19.6, Math.min(18.8, zoomForSpan(at[0], R * 2, Math.min(zoom.w, zoom.h))) + J.jz);
+      const zc = J.zc ??= { z, rot: J.north ? 0 : N.dirAt(p, Math.max(0, x.m - 60), 45) }; zc.z = lerp(zc.z, z, 1 - Math.exp(-dt * (J.jz ? 12 : 3)));
       const [zx, zy] = merc(at); zoom.begin({ x: zx, y: zy, z: zc.z, rot: zc.rot, ax: .5, ay: .5 });
       const cover = zoom.tiles(redraw); J.cover = cover; if (cover < .6 && x.arms?.length) zoom.arms(at, x.arms, 260, { fill: '#fff', edge: '#8A9691' });
       zoom.route(p, J.disp, { ...col, w: 18 });
@@ -222,6 +228,7 @@ export function initNav(ctx) {
 
   // ---------------- PRZYCISKI ----------------
   const ui = {
+    free() { $('navBack').classList.toggle('hidden', !J || (!J.free && J.userZ == null)); }, // „Do mnie” widać tylko po ręcznej zmianie
     voice() { $('navVoice').setAttribute('aria-pressed', String(J.voice)); $('navVoice').querySelector('span').textContent = J.voice ? 'Głos' : 'Cisza'; },
     north() { $('navNorth').setAttribute('aria-pressed', String(J.north)); $('navNorth').querySelector('span').textContent = J.north ? 'Północ' : 'Kierunek'; },
   };
@@ -230,11 +237,49 @@ export function initNav(ctx) {
   const go = demo => { if (!prep) return; const p = prep.p; $('navDlg').close(); p.mans.forEach(x => delete x.said); start(p, { demo }); };
   $('navGo').onclick = () => go(false); $('navTry').onclick = () => go(true);
   $('navVoice').onclick = () => { J.voice = !J.voice; settings().navVoice = J.voice; ctx.save(); if (!J.voice) window.speechSynthesis?.cancel(); ui.voice(); if (J.voice) talk('Głos włączony.'); };
-  $('navNorth').onclick = () => { J.north = !J.north; J.zc = null; ui.north(); };
+  $('navNorth').onclick = () => { J.north = !J.north; J.zc = null; J.free = null; ui.north(); ui.free(); };
+
+  // ---------------- DOTYK NA MAPIE ----------------
+  // Dwa palce: skala. Jeden palec: przesuwanie. Zbieramy położenie każdego palca (fingers) i porównujemy
+  // z chwilą, w której dotknął ekranu (grab). Rozstaw palców 2× większy = mapa 2× większa = zoom +1.
+  // Gdy mapa jedzie za Tobą, dwa palce zmieniają tylko skalę i motocykl zostaje na miejscu.
+  const area = $('navMid'), spot = e => { const r = $('navO').getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  const clampZ = z => Math.max(5, Math.min(19.5, z)), gap2 = ([a, b]) => Math.max(20, Math.hypot(a[0] - b[0], a[1] - b[1])), mid2 = ([a, b]) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  function regrab() { // zmieniła się liczba palców: zapamiętujemy nowy punkt odniesienia
+    const f = [...fingers.values()]; grab = null; if (!f.length || !J?.cam || !main.cam) return;
+    const c = f.length > 1 ? mid2(f) : f[0]; grab = { n: f.length, c, d: f.length > 1 ? gap2(f) : 0, z: main.cam.z, jz: J.jz, w: main.world(...c), inZoom: grabZoom, moved: !!J.free };
+  }
+  let grabZoom = false;
+  area.addEventListener('pointerdown', e => {
+    if (!J) return; const onButton = e.target.closest('button'); if (!fingers.size) grabZoom = !!e.target.closest('#navZoom');
+    if (!onButton) try { area.setPointerCapture(e.pointerId); } catch { } // palec na przycisku też liczy się do gestu, ale stuknięcie nadal go naciska
+    fingers.set(e.pointerId, spot(e)); J.touched = performance.now(); regrab();
+  });
+  area.addEventListener('pointermove', e => {
+    if (!J || !fingers.has(e.pointerId)) return; fingers.set(e.pointerId, spot(e)); J.touched = performance.now(); if (!grab) return;
+    const f = [...fingers.values()], c = f.length > 1 ? mid2(f) : f[0];
+    if (f.length > 1) {
+      const dz = Math.log2(gap2(f) / grab.d);
+      if (grab.inZoom) { J.jz = Math.max(-2.5, Math.min(2, grab.jz + dz)); return; }
+      const z = J.userZ = J.cam.z = clampZ(grab.z + dz); if (J.free) J.free = camHolding(grab.w, c[0], c[1], z, J.free.rot, main.w, main.h);
+    } else {
+      if (grab.inZoom) return; if (!grab.moved && Math.hypot(c[0] - grab.c[0], c[1] - grab.c[1]) < 10) return; // drobne drgnięcie to nie przesunięcie
+      grab.moved = true; J.userZ = J.cam.z; J.free = camHolding(grab.w, c[0], c[1], J.cam.z, J.cam.rot, main.w, main.h);
+    }
+    ui.free();
+  });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) area.addEventListener(ev, e => { if (fingers.delete(e.pointerId)) regrab(); });
+  // Safari ma własne powiększanie całej strony dwoma palcami. Na ekranie jazdy je wyłączamy, bo zabierałoby gest mapie.
+  for (const ev of ['gesturestart', 'gesturechange']) $('nav').addEventListener(ev, e => e.preventDefault(), { passive: false });
+  $('nav').addEventListener('touchmove', e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+  function zoomBy(dz) { if (!J?.cam) return; J.touched = performance.now(); const z = J.userZ = clampZ((J.userZ ?? J.cam.z) + dz); if (J.free) J.free = { ...J.free, z }; ui.free(); }
+  $('navIn').onclick = () => zoomBy(.7); $('navOut').onclick = () => zoomBy(-.7);
+  $('navBack').onclick = () => { J.free = null; J.userZ = null; ui.free(); };
+  area.addEventListener('wheel', e => { e.preventDefault(); zoomBy(-e.deltaY / 400); }, { passive: false });
   let sure = 0; // koniec jazdy wymaga dwóch stuknięć, żeby rękawica nie wyłączyła nawigacji przypadkiem
   $('navStop').onclick = () => { const b = $('navStop').querySelector('span'); if (J?.end || J?.demo || Date.now() - sure < 4000) { b.textContent = 'Zakończ'; sure = 0; return stop(); } sure = Date.now(); b.textContent = 'Na pewno?'; setTimeout(() => { b.textContent = 'Zakończ'; }, 4000); };
   $('navFast').onclick = () => { J.rate = J.rate === 1 ? 4 : 1; $('navFast').textContent = J.rate === 1 ? 'Szybciej ×4' : 'Zwykłe tempo'; };
-  $('navNext').onclick = () => { const x = J.main.mans.find(k => k.m - 420 > J.sim); if (!x) return toast('To był ostatni przeskok, dalej jedź do końca trasy.'); J.sim = J.m = J.disp = J.mainM = x.m - 420; J.cam = null; };
+  $('navNext').onclick = () => { const x = J.main.mans.find(k => k.m - 420 > J.sim); if (!x) return toast('To był ostatni przeskok, dalej jedź do końca trasy.'); J.sim = J.m = J.disp = J.mainM = x.m - 420; J.cam = null; J.free = null; ui.free(); };
   document.addEventListener('visibilitychange', () => {
     if (!J) return; if (document.hidden) { J.hid = Date.now(); return; }
     stayAwake(); J.simT = performance.now(); if (!J.demo && Date.now() - J.hid > 10000) { J.m = null; toast('Nawigacja stała, gdy aplikacja była schowana. Szukam Cię na trasie.', 5000); }

@@ -65,3 +65,10 @@ test('słowa po polsku', () => {
   assert.equal(N.speech(x, 40, 'now', { kind: 'turn', angle: -88, side: -1 }), 'Skręć w prawo, a potem skręć w lewo');
   assert.deepEqual(N.showDist(1240), ['1,2', 'km']); assert.equal(N.plural(12, 'a', 'b', 'c'), 'c'); assert.equal(N.plural(23, 'a', 'b', 'c'), 'b');
 });
+test('dotyk: złapany punkt mapy zostaje pod palcem przy każdej skali i obrocie', async () => {
+  const { camHolding } = await import('../js/navmap.js'), W = 400, H = 500, w = [.56, .33];
+  for (const [z, rot, sx, sy] of [[15, 0, 30, 40], [12.4, 77, 390, 10], [17, 250, 200, 480]]) {
+    const c = camHolding(w, sx, sy, z, rot, W, H), S = 256 * 2 ** z, a = -rot * Math.PI / 180, dx = (w[0] - c.x) * S, dy = (w[1] - c.y) * S;
+    near(W / 2 + dx * Math.cos(a) - dy * Math.sin(a), sx, .01); near(H / 2 + dx * Math.sin(a) + dy * Math.cos(a), sy, .01);
+  }
+});
