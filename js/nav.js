@@ -212,7 +212,7 @@ export function initNav(ctx) {
     const k = Math.exp(-dt * 4); g.x *= k; g.y *= k; J.touched = performance.now(); if (Math.hypot(g.x, g.y) < 12) J.glide = null;
   }
   function draw(p, pos, dir, on, dt, rest = true) {
-    const redraw = () => { }, [X, Y] = merc(pos), kmh = J.v * 3.6, wantZ = kmh > 100 ? 14.7 : kmh > 70 ? 15.3 : kmh > 35 ? 15.9 : 16.4, wantR = J.north ? 0 : dir;
+    const redraw = () => { }, [X, Y] = merc(pos), kmh = J.v * 3.6, wantZ = kmh > 100 ? 14.7 : kmh > 70 ? 15.3 : kmh > 35 ? 15.9 : 16.4, wantR = (J.north ? 0 : dir) + (J.turn || 0); // J.turn: o ile stopni mapę przekręciły palce
     const c = J.cam ??= { z: wantZ, rot: wantR }; c.z = lerp(c.z, J.userZ ?? wantZ, 1 - Math.exp(-dt * (J.userZ == null ? .8 : 14)));
     // Oglądasz inny fragment mapy: podczas jazdy po 12 s bez dotyku wracamy do Twojej pozycji.
     if (J.free && !fingers.size && performance.now() - J.touched > 12000 && J.v > 3) { J.free = null; ui.free(); }
@@ -241,7 +241,7 @@ export function initNav(ctx) {
 
   // ---------------- PRZYCISKI ----------------
   const ui = {
-    free() { $('navBack').classList.toggle('hidden', !J || (!J.free && J.userZ == null)); }, // „Do mnie” widać tylko po ręcznej zmianie
+    free() { $('navBack').classList.toggle('hidden', !J || (!J.free && J.userZ == null && !J.turn)); }, // „Do mnie” widać tylko po ręcznej zmianie
     voice() { $('navVoice').setAttribute('aria-pressed', String(J.voice)); $('navVoice').querySelector('span').textContent = J.voice ? 'Głos' : 'Cisza'; },
     north() { $('navNorth').setAttribute('aria-pressed', String(J.north)); $('navNorth').querySelector('span').textContent = J.north ? 'Północ' : 'Kierunek'; },
   };
@@ -250,17 +250,27 @@ export function initNav(ctx) {
   const go = demo => { if (!prep) return; const p = prep.p; $('navDlg').close(); p.mans.forEach(x => delete x.said); start(p, { demo }); };
   $('navGo').onclick = () => go(false); $('navTry').onclick = () => go(true);
   $('navVoice').onclick = () => { J.voice = !J.voice; settings().navVoice = J.voice; ctx.save(); if (!J.voice) window.speechSynthesis?.cancel(); ui.voice(); if (J.voice) talk('Głos włączony.'); };
-  $('navNorth').onclick = () => { J.north = !J.north; J.zc = null; J.free = null; ui.north(); ui.free(); };
+  $('navNorth').onclick = () => { J.north = !J.north; J.turn = 0; J.zc = null; J.free = null; ui.north(); ui.free(); };
 
   // ---------------- DOTYK NA MAPIE ----------------
   // Dwa palce: skala. Jeden palec: przesuwanie. Zbieramy położenie każdego palca (fingers) i porównujemy
   // z chwilą, w której dotknął ekranu (grab). Rozstaw palców 2× większy = mapa 2× większa = zoom +1.
-  // Gdy mapa jedzie za Tobą, dwa palce zmieniają tylko skalę i motocykl zostaje na miejscu.
+  // Skręcenie dwóch palców obraca mapę. Gdy mapa jedzie za Tobą, motocykl zostaje przy tym na miejscu.
   const area = $('navMid'), spot = e => { const r = $('navO').getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   const clampZ = z => Math.max(5, Math.min(19.5, z)), gap2 = ([a, b]) => Math.max(20, Math.hypot(a[0] - b[0], a[1] - b[1])), mid2 = ([a, b]) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  const tilt2 = ([a, b]) => Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI; // pod jakim kątem leżą palce
+  // Obrót: sumujemy małe zmiany kąta między palcami. Przy samym przybliżaniu palce też się trochę
+  // przekręcają, więc mapa rusza dopiero po 12° (i wtedy liczymy od nowa, żeby nie przeskoczyła).
+  function twist(f) {
+    if (gap2(f) < 45) { grab.a = tilt2(f); return 0; } // palce prawie razem: kąt skacze, nie ufamy mu
+    const a = tilt2(f); grab.sum += N.angDiff(grab.a, a); grab.a = a;
+    if (!grab.turning) { if (Math.abs(grab.sum) < 12) return 0; grab.turning = true; grab.sum = 0; }
+    return grab.sum;
+  }
   function regrab() { // zmieniła się liczba palców: zapamiętujemy nowy punkt odniesienia
     const f = [...fingers.values()]; grab = null; if (!f.length || !J?.cam || !main.cam) return;
-    const c = f.length > 1 ? mid2(f) : f[0]; grab = { n: f.length, c, d: f.length > 1 ? gap2(f) : 0, z: main.cam.z, jz: J.jz, w: main.world(...c), inZoom: grabZoom, moved: !!J.free };
+    const c = f.length > 1 ? mid2(f) : f[0]; grab = { n: f.length, c, d: f.length > 1 ? gap2(f) : 0, z: main.cam.z, jz: J.jz, w: main.world(...c), inZoom: grabZoom, moved: !!J.free,
+      a: f.length > 1 ? tilt2(f) : 0, sum: 0, rot: main.cam.rot, turn: J.turn || 0 };
   }
   let grabZoom = false, trail = []; // trail: ostatnie położenia palca, z nich liczymy prędkość przy puszczeniu
   area.addEventListener('pointerdown', e => {
@@ -272,20 +282,26 @@ export function initNav(ctx) {
     if (!J || !fingers.has(e.pointerId)) return; fingers.set(e.pointerId, spot(e)); J.touched = performance.now(); if (!grab) return;
     const f = [...fingers.values()], c = f.length > 1 ? mid2(f) : f[0];
     if (f.length > 1) {
-      const dz = Math.log2(gap2(f) / grab.d);
+      let dz = Math.log2(gap2(f) / grab.d);
       if (grab.inZoom) { J.jz = Math.max(-2.5, Math.min(2, grab.jz + dz)); return; }
-      const z = J.userZ = J.cam.z = clampZ(grab.z + dz); if (J.free) J.free = camHolding(grab.w, c[0], c[1], z, J.free.rot, main.w, main.h);
+      const da = twist(f);
+      if (!grab.scaling) { if (Math.abs(dz) > .08) { grab.scaling = true; grab.d = gap2(f); } dz = 0; } // sam obrót nie zmienia skali
+      if (grab.scaling) J.userZ = J.cam.z = clampZ(grab.z + dz);
+      // Palce w prawo = obraz w prawo, czyli kierunek „w górę ekranu” cofa się o tyle samo stopni.
+      if (J.free) J.free = camHolding(grab.w, c[0], c[1], grab.scaling ? J.cam.z : J.free.z, (grab.rot - da + 360) % 360, main.w, main.h);
+      else if (grab.turning) { const t = N.angDiff(0, grab.turn - da); J.cam.rot = (J.cam.rot + N.angDiff(J.turn || 0, t) + 360) % 360; J.turn = t; }
     } else {
       if (grab.inZoom) return; if (!grab.moved) { // drobne drgnięcie to nie przesunięcie; po przekroczeniu progu liczymy od nowa, żeby mapa nie skoczyła
         if (Math.hypot(c[0] - grab.c[0], c[1] - grab.c[1]) < 8) return; grab.moved = true; grab.w = main.world(...c);
       }
-      const t = performance.now(); trail.push([t, ...c]); while (t - trail[0][0] > 100) trail.shift(); J.userZ = J.cam.z; J.free = camHolding(grab.w, c[0], c[1], J.cam.z, J.cam.rot, main.w, main.h);
+      const t = performance.now(); trail.push([t, ...c]); while (t - trail[0][0] > 100) trail.shift(); J.userZ = J.cam.z; J.free = camHolding(grab.w, c[0], c[1], J.cam.z, J.free ? J.free.rot : J.cam.rot, main.w, main.h);
     }
     ui.free();
   });
   for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) area.addEventListener(ev, e => {
     if (!fingers.delete(e.pointerId)) return; const a = trail[0], b = trail.at(-1), t = performance.now(); trail = [];
     if (J?.free && ev === 'pointerup' && !fingers.size && b && b[0] - a[0] > 20 && t - b[0] < 60) { const s = 1000 / (b[0] - a[0]), x = (b[1] - a[1]) * s, y = (b[2] - a[2]) * s, v = Math.hypot(x, y), q = Math.min(1, 3000 / v); if (v > 150) J.glide = { x: x * q, y: y * q }; }
+    if (!fingers.size && J && Math.abs(J.turn || 0) < 5) { J.turn = 0; ui.free(); } // prawie prosto = prosto
     regrab();
   });
   // Safari ma własne powiększanie całej strony dwoma palcami. Na ekranie jazdy je wyłączamy, bo zabierałoby gest mapie.
@@ -293,7 +309,7 @@ export function initNav(ctx) {
   $('nav').addEventListener('touchmove', e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
   function zoomBy(dz) { if (!J?.cam) return; J.glide = null; J.touched = performance.now(); const z = J.userZ = clampZ((J.userZ ?? J.cam.z) + dz); if (J.free) J.free = { ...J.free, z }; ui.free(); }
   $('navIn').onclick = () => zoomBy(.7); $('navOut').onclick = () => zoomBy(-.7);
-  $('navBack').onclick = () => { J.glide = null; J.free = null; J.userZ = null; ui.free(); };
+  $('navBack').onclick = () => { J.glide = null; J.turn = 0; J.free = null; J.userZ = null; ui.free(); };
   area.addEventListener('wheel', e => { e.preventDefault(); zoomBy(-e.deltaY / 400); }, { passive: false });
   let sure = 0; // koniec jazdy wymaga dwóch stuknięć, żeby rękawica nie wyłączyła nawigacji przypadkiem
   $('navStop').onclick = () => { const b = $('navStop').querySelector('span'); if (J?.end || J?.demo || Date.now() - sure < 4000) { b.textContent = 'Zakończ'; sure = 0; return stop(); } sure = Date.now(); b.textContent = 'Na pewno?'; setTimeout(() => { b.textContent = 'Zakończ'; }, 4000); };
