@@ -169,17 +169,23 @@ export function initNav(ctx) {
   }
 
   // ---------------- RYSOWANIE ----------------
-  let lastDraw = 0;
+  // Ile razy na sekundę rysować? Palec na mapie: tyle, ile potrafi ekran (60), bo oko od razu widzi opóźnienie.
+  // Jazda: 30, postój: 15 — tu płynność nie jest tak ważna, a bateria mniej cierpi.
+  // Panel wskazówek i zbliżenie skrzyżowania (busy = false) zawsze najwyżej 30 razy, żeby nie zabierały czasu mapie.
+  let lastDraw = 0, lastPanel = 0;
   function frame(now) {
     if (!J) return; raf = requestAnimationFrame(frame);
-    if (now - lastDraw < 66) return; const dt = Math.min(.3, (now - lastDraw) / 1000); lastDraw = now; // ok. 15 klatek/s: płynnie, a bateria mniej cierpi
+    const touching = fingers.size || J.glide || performance.now() - J.touched < 400;
+    if (!touching && now - lastDraw < (J.v > .5 ? 30 : 62)) return; const dt = Math.min(.3, (now - lastDraw) / 1000); lastDraw = now;
+    const rest = !touching || now - lastPanel > 30; if (rest) lastPanel = now;
+    if (J.glide) glide(dt);
     if (J.demo) { simulate(now); if (!J) return; }
     const p = J.path, on = J.m != null && J.off == null, age = J.seen ? (now - J.seen) / 1000 : 0;
     if (age > 6 && !J.demo && !J.end) $('navMsg').textContent = 'Brak sygnału GPS';
     // Między odczytami GPS (co ok. 1 s) przewidujemy ruch, w tunelu najwyżej 15 s.
     if (on && !J.end) { const want = Math.min(p.len, J.m + J.v * Math.min(age, 15) * (J.demo ? J.rate : 1)); J.disp = Math.abs(want - J.disp) > 150 ? want : lerp(J.disp, want, 1 - Math.exp(-dt * 5)); }
     const pos = on ? G.pointAt(p.pts, p.cum, J.disp) : J.pos || G.pointAt(p.pts, p.cum, J.m ?? 0), dir = on || J.head == null ? N.dirAt(p, J.disp) : J.head;
-    panel(p, on); draw(p, pos, dir, on, dt);
+    if (rest) panel(p, on); draw(p, pos, dir, on, dt, rest);
   }
   function panel(p, on) {
     const list = p.mans, d0 = J.disp - 22; let i = J.il === list ? J.i || 0 : 0; while (i < list.length && list[i].m < d0) i++; J.il = list; J.i = i;
@@ -198,7 +204,14 @@ export function initNav(ctx) {
     if (show) $('navBar').style.transform = `scaleX(${Math.min(1, d / J.zd).toFixed(3)})`;
   }
   const put = (id, t) => { const e = $(id); if (e.textContent !== t) e.textContent = t; };
-  function draw(p, pos, dir, on, dt) {
+  // Rozpęd: po szybkim puszczeniu palca mapa sunie dalej i łagodnie staje, tak samo jak mapa w planerze.
+  function glide(dt) {
+    const g = J.glide; if (!J.free || !main.cam) { J.glide = null; return; }
+    const S = 256 * 2 ** J.free.z, a = -J.free.rot * Math.PI / 180, u = g.x * dt, v = g.y * dt; // o tyle pikseli przesuwa się obraz
+    J.free = { ...J.free, x: J.free.x - (u * Math.cos(a) + v * Math.sin(a)) / S, y: J.free.y - (-u * Math.sin(a) + v * Math.cos(a)) / S };
+    const k = Math.exp(-dt * 4); g.x *= k; g.y *= k; J.touched = performance.now(); if (Math.hypot(g.x, g.y) < 12) J.glide = null;
+  }
+  function draw(p, pos, dir, on, dt, rest = true) {
     const redraw = () => { }, [X, Y] = merc(pos), kmh = J.v * 3.6, wantZ = kmh > 100 ? 14.7 : kmh > 70 ? 15.3 : kmh > 35 ? 15.9 : 16.4, wantR = J.north ? 0 : dir;
     const c = J.cam ??= { z: wantZ, rot: wantR }; c.z = lerp(c.z, J.userZ ?? wantZ, 1 - Math.exp(-dt * (J.userZ == null ? .8 : 14)));
     // Oglądasz inny fragment mapy: podczas jazdy po 12 s bez dotyku wracamy do Twojej pozycji.
@@ -214,7 +227,7 @@ export function initNav(ctx) {
       const x = J.x; if (x && x.kind !== 'end' && on) main.arrow(p, x.m - 35, x.m + 45, 9, '#FFB000', '#1E2B2B');
       main.rider(pos, dir, '#FFB000');
     }
-    if (J.zoomed && zoom.size()) {
+    if (rest && J.zoomed && zoom.size()) {
       // Zbliżenie z góry: kadr stoi na skrzyżowaniu, droga dojazdu biegnie pionowo, a motocykl wjeżdża od dołu.
       const x = J.x, at = G.pointAt(p.pts, p.cum, x.m), R = Math.max(70, Math.min(230, J.d * 1.05 + 30)), z = Math.min(19.6, Math.min(18.8, zoomForSpan(at[0], R * 2, Math.min(zoom.w, zoom.h))) + J.jz);
       const zc = J.zc ??= { z, rot: J.north ? 0 : N.dirAt(p, Math.max(0, x.m - 60), 45) }; zc.z = lerp(zc.z, z, 1 - Math.exp(-dt * (J.jz ? 12 : 3)));
@@ -249,11 +262,11 @@ export function initNav(ctx) {
     const f = [...fingers.values()]; grab = null; if (!f.length || !J?.cam || !main.cam) return;
     const c = f.length > 1 ? mid2(f) : f[0]; grab = { n: f.length, c, d: f.length > 1 ? gap2(f) : 0, z: main.cam.z, jz: J.jz, w: main.world(...c), inZoom: grabZoom, moved: !!J.free };
   }
-  let grabZoom = false;
+  let grabZoom = false, trail = []; // trail: ostatnie położenia palca, z nich liczymy prędkość przy puszczeniu
   area.addEventListener('pointerdown', e => {
     if (!J) return; const onButton = e.target.closest('button'); if (!fingers.size) grabZoom = !!e.target.closest('#navZoom');
     if (!onButton) try { area.setPointerCapture(e.pointerId); } catch { } // palec na przycisku też liczy się do gestu, ale stuknięcie nadal go naciska
-    fingers.set(e.pointerId, spot(e)); J.touched = performance.now(); regrab();
+    fingers.set(e.pointerId, spot(e)); J.touched = performance.now(); J.glide = null; trail = []; regrab();
   });
   area.addEventListener('pointermove', e => {
     if (!J || !fingers.has(e.pointerId)) return; fingers.set(e.pointerId, spot(e)); J.touched = performance.now(); if (!grab) return;
@@ -263,18 +276,24 @@ export function initNav(ctx) {
       if (grab.inZoom) { J.jz = Math.max(-2.5, Math.min(2, grab.jz + dz)); return; }
       const z = J.userZ = J.cam.z = clampZ(grab.z + dz); if (J.free) J.free = camHolding(grab.w, c[0], c[1], z, J.free.rot, main.w, main.h);
     } else {
-      if (grab.inZoom) return; if (!grab.moved && Math.hypot(c[0] - grab.c[0], c[1] - grab.c[1]) < 10) return; // drobne drgnięcie to nie przesunięcie
-      grab.moved = true; J.userZ = J.cam.z; J.free = camHolding(grab.w, c[0], c[1], J.cam.z, J.cam.rot, main.w, main.h);
+      if (grab.inZoom) return; if (!grab.moved) { // drobne drgnięcie to nie przesunięcie; po przekroczeniu progu liczymy od nowa, żeby mapa nie skoczyła
+        if (Math.hypot(c[0] - grab.c[0], c[1] - grab.c[1]) < 8) return; grab.moved = true; grab.w = main.world(...c);
+      }
+      const t = performance.now(); trail.push([t, ...c]); while (t - trail[0][0] > 100) trail.shift(); J.userZ = J.cam.z; J.free = camHolding(grab.w, c[0], c[1], J.cam.z, J.cam.rot, main.w, main.h);
     }
     ui.free();
   });
-  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) area.addEventListener(ev, e => { if (fingers.delete(e.pointerId)) regrab(); });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) area.addEventListener(ev, e => {
+    if (!fingers.delete(e.pointerId)) return; const a = trail[0], b = trail.at(-1), t = performance.now(); trail = [];
+    if (J?.free && ev === 'pointerup' && !fingers.size && b && b[0] - a[0] > 20 && t - b[0] < 60) { const s = 1000 / (b[0] - a[0]), x = (b[1] - a[1]) * s, y = (b[2] - a[2]) * s, v = Math.hypot(x, y), q = Math.min(1, 3000 / v); if (v > 150) J.glide = { x: x * q, y: y * q }; }
+    regrab();
+  });
   // Safari ma własne powiększanie całej strony dwoma palcami. Na ekranie jazdy je wyłączamy, bo zabierałoby gest mapie.
   for (const ev of ['gesturestart', 'gesturechange']) $('nav').addEventListener(ev, e => e.preventDefault(), { passive: false });
   $('nav').addEventListener('touchmove', e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
-  function zoomBy(dz) { if (!J?.cam) return; J.touched = performance.now(); const z = J.userZ = clampZ((J.userZ ?? J.cam.z) + dz); if (J.free) J.free = { ...J.free, z }; ui.free(); }
+  function zoomBy(dz) { if (!J?.cam) return; J.glide = null; J.touched = performance.now(); const z = J.userZ = clampZ((J.userZ ?? J.cam.z) + dz); if (J.free) J.free = { ...J.free, z }; ui.free(); }
   $('navIn').onclick = () => zoomBy(.7); $('navOut').onclick = () => zoomBy(-.7);
-  $('navBack').onclick = () => { J.free = null; J.userZ = null; ui.free(); };
+  $('navBack').onclick = () => { J.glide = null; J.free = null; J.userZ = null; ui.free(); };
   area.addEventListener('wheel', e => { e.preventDefault(); zoomBy(-e.deltaY / 400); }, { passive: false });
   let sure = 0; // koniec jazdy wymaga dwóch stuknięć, żeby rękawica nie wyłączyła nawigacji przypadkiem
   $('navStop').onclick = () => { const b = $('navStop').querySelector('span'); if (J?.end || J?.demo || Date.now() - sure < 4000) { b.textContent = 'Zakończ'; sure = 0; return stop(); } sure = Date.now(); b.textContent = 'Na pewno?'; setTimeout(() => { b.textContent = 'Zakończ'; }, 4000); };

@@ -17,7 +17,9 @@ function tile(z, x, y, onload) {
   if (!t) {
     if (navigator.onLine === false) return null;
     t = { img: new Image(), ok: false }; tiles.set(k, t);
-    t.img.onload = () => { t.ok = true; onload?.(); }; t.img.onerror = () => { t.failed = Date.now(); };
+    // Rozpakowanie obrazka (decode) przeglądarka robi w tle. Inaczej zrobiłaby to w chwili rysowania i mapa by przycięła.
+    const ready = () => { t.ok = true; onload?.(); }; t.img.onload = () => { if (t.img.decode) t.img.decode().then(ready, ready); else ready(); };
+    t.img.onerror = () => { t.failed = Date.now(); };
     t.img.src = `https://tile.openstreetmap.org/${k}.png`;
     if (tiles.size > MAX) for (const old of tiles.keys()) { tiles.delete(old); if (tiles.size <= MAX * .8) break; }
   } else { tiles.delete(k); tiles.set(k, t); } // ostatnio użyte na koniec kolejki

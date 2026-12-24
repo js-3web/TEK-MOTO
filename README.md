@@ -96,7 +96,8 @@ npm test                       # testy (wymaga Node.js 22+)
 | BRouter | warianty tras | publiczny serwer, bez gwarancji dostępności |
 | Nominatim | wyszukiwarka | max 1 zapytanie/s |
 | Open-Meteo | pogoda | darmowe niekomercyjnie, CC BY 4.0, < 10 000 zapytań/dzień |
-| CORINE Land Cover 2018 (EEA) | krajobraz | dane Copernicus, otwarte, z podaniem źródła |
+| CORINE Land Cover 2018 (EEA) | krajobraz (pierwsze źródło) | dane Copernicus, otwarte, z podaniem źródła |
+| ESA WorldCover 2021 (Terrascope) | krajobraz (gdy CORINE nie odpowiada) | CC BY 4.0, z podaniem źródła |
 | Terrain Tiles (AWS) | wysokości | otwarte dane, z podaniem źródła |
 | Overpass API | stacje paliw | publiczny serwer, rozsądne użycie |
 | Anthropic API | asystent AI | płatne wg zużycia, własny klucz |

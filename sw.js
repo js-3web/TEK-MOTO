@@ -4,7 +4,7 @@
 // Mapy i API NIE są tu zapisywane — regulamin kafelków OSM zabrania pobierania map "na zapas".
 // Po każdej zmianie plików aplikacji podbij numer wersji poniżej.
 
-const CACHE = 'tekmoto-v0.11.2';
+const CACHE = 'tekmoto-v0.11.3';
 const FILES = [
   './', 'index.html', 'css/app.css', 'css/fonts.css', 'manifest.webmanifest',
   'js/app.js', 'js/geo.js', 'js/gpx.js', 'js/gmaps.js', 'js/services.js', 'js/store.js', 'js/time.js', 'js/surface.js', 'js/scenery.js', 'js/stages.js', 'js/share.js', 'js/nav.js', 'js/navlogic.js', 'js/navmap.js', 'js/library.js',

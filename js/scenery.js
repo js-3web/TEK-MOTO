@@ -1,7 +1,8 @@
 // scenery.js — szukanie NAJŁADNIEJSZEJ trasy.
 // Skąd komputer wie, co jest ładne? Z dwóch darmowych map danych (nie obrazków do oglądania):
-//   1. CORINE Land Cover: Europa podzielona na kratki 100 m, każda ma kolor = rodzaj terenu
-//      (las, łąka, woda, pole, zabudowa…). Kolory są stałe, więc z koloru odczytujemy rodzaj.
+//   1. Mapa pokrycia terenu: kratki, w których kolor = rodzaj terenu (las, łąka, woda, pole,
+//      zabudowa…). Kolory są stałe, więc z koloru odczytujemy rodzaj. Mamy dwa niezależne serwery:
+//      CORINE (EEA, kratka 100 m), a gdy odmawia — ESA WorldCover (Terrascope, kratka 10 m).
 //   2. Terrain Tiles: wysokość n.p.m. zapisana w kolorach pikseli.
 // Z nich liczymy dla każdej kratki dwie liczby 0–1: przyrodę (nat) i rzeźbę terenu (rel).
 // Potem losujemy setki możliwych przebiegów, oceniamy je na tej mapie (to trwa ułamek sekundy)
@@ -20,12 +21,12 @@ export async function decodePng(buf) {
   let p = 8, w, h, bits, type, pal = null; const idat = [];
   while (p < u.length) {
     const n = dv.getUint32(p), t = String.fromCharCode(...u.subarray(p + 4, p + 8)), d = u.subarray(p + 8, p + 8 + n);
-    if (t === 'IHDR') { w = dv.getUint32(p + 8); h = dv.getUint32(p + 12); bits = d[8]; type = d[9]; if (bits !== 8 || d[12] || ![0, 2, 3, 6].includes(type)) throw new Error('nieobsługiwany PNG'); }
+    if (t === 'IHDR') { w = dv.getUint32(p + 8); h = dv.getUint32(p + 12); bits = d[8]; type = d[9]; if ((bits !== 8 && !([1, 2, 4].includes(bits) && type === 3)) || d[12] || ![0, 2, 3, 6].includes(type)) throw new Error('nieobsługiwany PNG'); }
     if (t === 'PLTE') pal = d; if (t === 'IDAT') idat.push(d); if (t === 'IEND') break;
     p += 12 + n;
   }
   const raw = new Uint8Array(await new Response(new Blob(idat).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
-  const ch = { 0: 1, 2: 3, 3: 1, 6: 4 }[type], row = w * ch, px = new Uint8Array(row * h), rgb = new Uint8Array(w * h * 3);
+  const ch = { 0: 1, 2: 3, 3: 1, 6: 4 }[type], row = Math.ceil(w * ch * bits / 8), px = new Uint8Array(row * h), rgb = new Uint8Array(w * h * 3);
   for (let y = 0, s = 0; y < h; y++) { // PNG zapisuje różnice względem sąsiednich pikseli — odwracamy to
     const f = raw[s++], o = y * row;
     for (let i = 0; i < row; i++, s++) {
@@ -35,6 +36,10 @@ export async function decodePng(buf) {
       else if (f === 4) { const q = a + b - c, pa = Math.abs(q - a), pb = Math.abs(q - b), pc = Math.abs(q - c); v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c; }
       px[o + i] = v;
     }
+  }
+  if (bits < 8) { // mało kolorów: w jednym bajcie siedzi kilka pikseli, trzeba je rozdzielić
+    for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) { const b = x * bits, v = px[y * row + (b >> 3)] >> (8 - bits - (b & 7)) & ((1 << bits) - 1); for (let k = 0; k < 3; k++) rgb[i * 3 + k] = pal[v * 3 + k]; }
+    return { w, h, rgb };
   }
   for (let i = 0; i < w * h; i++) for (let k = 0; k < 3; k++) rgb[i * 3 + k] = type === 3 ? pal[px[i] * 3 + k] : ch < 3 ? px[i] : px[i * ch + k];
   return { w, h, rgb };
@@ -54,9 +59,16 @@ const LEGEND = [
 const BY_COLOR = new Map(LEGEND.flatMap(([g, l]) => l.split(' ').map(c => { const [r, gg, b] = c.split(',').map(Number); return [r << 16 | gg << 8 | b, g]; })));
 export const landOf = (r, g, b) => BY_COLOR.get(r << 16 | g << 8 | b) ?? LAND.none;
 
+// Legenda ESA WorldCover (podręcznik produktu v2.0). Biel = brak danych, czyli otwarte morze.
+const WC = [[0, 100, 0, LAND.forest], [255, 187, 34, LAND.open], [255, 255, 76, LAND.open], [240, 150, 255, LAND.field], [250, 0, 0, LAND.urban], [180, 180, 180, LAND.rock], [240, 240, 240, LAND.rock],
+  [0, 100, 200, LAND.water], [0, 150, 160, LAND.open], [0, 207, 117, LAND.forest], [250, 230, 160, LAND.rock], [255, 255, 255, LAND.water]];
+export const landOfWC = (r, g, b) => WC.find(c => (c[0] - r) ** 2 + (c[1] - g) ** 2 + (c[2] - b) ** 2 < 60)?.[3] ?? LAND.none;
+
 // ---------- pole krajobrazu ----------
+// `town`: CORINE maluje całe miasto jednym kolorem, a WorldCover tylko dachy i asfalt (ogródki to już
+// „drzewa” i „trawa”). Dlatego przy WorldCover udział zabudowy mnożymy, a resztę proporcjonalnie zmniejszamy.
 // `ele` = wysokości w tych samych kratkach (albo null). cell = bok kratki w metrach w terenie.
-export function buildField({ x0, y1, px, w, h, land, ele, lat }) {
+export function buildField({ x0, y1, px, w, h, land, ele, lat, town = 1 }) {
   const cell = px * Math.cos(lat * Math.PI / 180), N = w * h;
   // „Obraz sumaryczny": suma od rogu mapy do każdej kratki. Dzięki niemu średnią z dowolnego
   // prostokąta dostajemy z 4 odczytów zamiast sumować tysiące kratek.
@@ -67,7 +79,8 @@ export function buildField({ x0, y1, px, w, h, land, ele, lat }) {
   const rn = Math.max(1, Math.round(700 / cell)), rw = Math.max(1, Math.round(1500 / cell)), rh = Math.max(2, Math.round(1200 / cell));
   const F = { x0, y1, px, w, h, land, hasEle: !!ele, nat: new Float32Array(N), rel: new Float32Array(N), forest: new Float32Array(N), water: new Float32Array(N), urban: new Float32Array(N) };
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const i = y * w + x, f = mean(I.forest, x, y, rn), o = mean(I.open, x, y, rn), a = mean(I.field, x, y, rn), u = mean(I.urban, x, y, rn), k = mean(I.rock, x, y, rn);
+    const i = y * w + x, u0 = mean(I.urban, x, y, rn), u = Math.min(1, u0 * town), g = u0 < 1 ? (1 - u) / (1 - u0) : 1;
+    const f = g * mean(I.forest, x, y, rn), o = g * mean(I.open, x, y, rn), a = g * mean(I.field, x, y, rn), k = g * mean(I.rock, x, y, rn);
     const wat = Math.min(1, mean(I.water, x, y, rw) / 0.05); // jezioro lub rzeka do ok. 1,5 km
     // Sam las to zielony tunel, samo pole jest nudne. Najładniej jest na styku, stąd premia za urozmaicenie.
     const variety = f + o + a > 0.3 ? 1 - (f * f + o * o + a * a) / (f + o + a) ** 2 : 0;
@@ -83,11 +96,30 @@ const looks = (F, i) => i < 0 ? 0.2 : F.hasEle ? 0.62 * F.nat[i] + 0.38 * F.rel[
 export const covers = (F, [[s, w], [n, e]]) => !!F && mx(w) >= F.x0 - F.px && mx(e) <= F.x0 + (F.w + 1) * F.px && my(n) <= F.y1 + F.px && my(s) >= F.y1 - (F.h + 1) * F.px;
 
 // ---------- pobieranie danych ----------
+// Dwa niezależne źródła mapy pokrycia terenu. `box` = [x0, y0, x1, y1] w układzie mapy internetowej (EPSG:3857).
+const SOURCES = [
+  { name: 'CORINE', wait: 12000, town: 1, of: landOf, url: (box, W, H) => `https://image.discomap.eea.europa.eu/arcgis/rest/services/Corine/CLC2018_WM/MapServer/export?bbox=${box}&bboxSR=3857&imageSR=3857&size=${W},${H}&format=png32&transparent=false&layers=show:1&f=image` },
+  { name: 'WorldCover', wait: 25000, town: 1.8, of: landOfWC, url: (box, W, H) => `https://mapproxy.terrascope.be/mapproxy/service?service=WMS&version=1.3.0&request=GetMap&layers=esa-worldcover-map-10m-2021-v2_map&styles=&crs=EPSG:3857&bbox=${box}&width=${W}&height=${H}&format=image/png&transparent=false` },
+];
+let first = 0; // które źródło ostatnio zadziałało: od niego zaczynamy następnym razem
+async function loadLand(grab, box, W, H) {
+  let fail; for (const k of [first, 1 - first]) {
+    const src = SOURCES[k];
+    try {
+      const { w, h, rgb } = await grab(src.url(box, W, H), src.wait); if (w !== W || h !== H) throw new Error('mapa ma inny rozmiar niż zamówiony');
+      const land = new Uint8Array(W * H); let known = 0;
+      for (let i = 0; i < W * H; i++) { const r = rgb[i * 3], g = rgb[i * 3 + 1], b = rgb[i * 3 + 2]; land[i] = i && r === rgb[i * 3 - 3] && g === rgb[i * 3 - 2] && b === rgb[i * 3 - 1] ? land[i - 1] : src.of(r, g, b); known += land[i] !== LAND.none && r + g + b < 765; }
+      if (known < W * H * .01) throw new Error('mapa jest pusta'); // serwer odpowiedział, ale bez danych
+      first = k; return { land, town: src.town, name: src.name };
+    } catch (err) { console.warn('krajobraz, źródło ' + src.name + ':', err?.message || err); fail = err; }
+  }
+  throw fail;
+}
 export async function loadField([[s, w], [n, e]], get = fetch) {
   const bx0 = mx(w), bx1 = mx(e), by0 = my(s), by1 = my(n);
   const px = Math.max(150, Math.max(bx1 - bx0, by1 - by0) / 900), W = Math.ceil((bx1 - bx0) / px), H = Math.ceil((by1 - by0) / px);
-  const grab = async url => { const r = await get(url, { signal: AbortSignal.timeout(25000) }); if (!r.ok) throw new Error('HTTP ' + r.status); return decodePng(await r.arrayBuffer()); };
-  const clc = grab(`https://image.discomap.eea.europa.eu/arcgis/rest/services/Corine/CLC2018_WM/MapServer/export?bbox=${bx0.toFixed(0)},${(by1 - H * px).toFixed(0)},${(bx0 + W * px).toFixed(0)},${by1.toFixed(0)}&bboxSR=3857&imageSR=3857&size=${W},${H}&format=png32&transparent=false&layers=show:1&f=image`);
+  const grab = async (url, wait = 25000) => { const r = await get(url, { signal: AbortSignal.timeout(wait) }); if (!r.ok) throw new Error('HTTP ' + r.status); return decodePng(await r.arrayBuffer()); };
+  const clc = loadLand(grab, [bx0, by1 - H * px, bx0 + W * px, by1].map(v => v.toFixed(0)).join(), W, H);
   // wysokości: kafelki 256×256; dobieramy powiększenie tak, żeby było ich najwyżej ok. 30
   let z = Math.min(11, Math.max(5, Math.round(Math.log2(2 * E / 256 / px)))), t;
   for (; ; z--) { const k = 2 * E / 2 ** z; t = { k, a: Math.floor((bx0 + E) / k), b: Math.floor((bx0 + W * px + E) / k), c: Math.floor((E - by1) / k), d: Math.floor((E - by1 + H * px) / k) }; if ((t.b - t.a + 1) * (t.d - t.c + 1) <= 30 || z <= 5) break; }
@@ -104,9 +136,7 @@ export async function loadField([[s, w], [n, e]], get = fetch) {
   })();
   const [c, el] = await Promise.allSettled([clc, elev]);
   if (c.status === 'rejected') { elev.catch(() => { }); throw c.reason; }
-  if (c.value.w !== W || c.value.h !== H) throw new Error('mapa pokrycia terenu ma inny rozmiar niż zamówiony');
-  const land = new Uint8Array(W * H); for (let i = 0; i < W * H; i++) land[i] = landOf(c.value.rgb[i * 3], c.value.rgb[i * 3 + 1], c.value.rgb[i * 3 + 2]);
-  return buildField({ x0: bx0, y1: by1, px, w: W, h: H, land, ele: el.status === 'fulfilled' ? el.value : null, lat: (s + n) / 2 });
+  return Object.assign(buildField({ x0: bx0, y1: by1, px, w: W, h: H, land: c.value.land, town: c.value.town, ele: el.status === 'fulfilled' ? el.value : null, lat: (s + n) / 2 }), { source: c.value.name });
 }
 
 // ---------- ocena gotowej trasy ----------
