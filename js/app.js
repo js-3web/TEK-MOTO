@@ -19,7 +19,7 @@ import { initLibrary } from './library.js';
 import { initNav } from './nav.js';
 import { loadSettings, saveSettings, saveLayer, deleteLayer, listLayers } from './store.js';
 
-const VERSION = '0.12.0';
+const VERSION = '0.12.1';
 const $ = id => document.getElementById(id);
 // ikona z zestawu w index.html (<symbol id="i-...">)
 const ic = name => `<svg class="ic"><use href="#i-${name}"/></svg>`;

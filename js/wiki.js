@@ -90,14 +90,16 @@ export async function wikiAlong(pts, lengthM, radius, getJson, progress) {
 }
 
 // Wybór najlepszych. `items` mają już km (kilometr trasy) i off (metry od trasy).
-// Najpierw po kilka z każdego odcinka 20 km, dopiero potem reszta według oceny.
+// Z każdego odcinka 20 km bierzemy tylko kilka, żeby jedno miasto nie zajęło całej listy.
+// Na koniec dbamy, żeby każdy włączony rodzaj miał choć trzy miejsca. Reszta czeka pod „Pokaż więcej”.
 export function pickBest(items, totalKm, limit = 30) {
-  const all = items.map(x => ({ ...x, score: x.base - x.off / 1000 * 2 })).sort((a, b) => b.score - a.score);
-  const kinds = {}, must = [], other = []; // trzy najlepsze z każdego włączonego rodzaju zawsze wchodzą na listę
-  for (const x of all) { kinds[x.kind] = (kinds[x.kind] || 0) + 1; (kinds[x.kind] <= 3 ? must : other).push(x); }
-  const part = 20, cap = Math.max(2, Math.ceil(limit / Math.max(1, totalKm / part))), count = {}, out = [], rest = [];
-  for (const x of [...must, ...other]) { const k = Math.floor(x.km / part); if (must.includes(x) || (count[k] || 0) < cap) { count[k] = (count[k] || 0) + 1; out.push(x); } else rest.push(x); }
-  return [...out, ...rest].slice(0, limit).sort((a, b) => a.km - b.km);
+  const all = items.map(x => ({ ...x, score: x.base - x.off / 1000 * 2 })).sort((a, b) => b.score - a.score), byKm = (a, b) => a.km - b.km;
+  if (limit > 30 && all.length <= limit) return all.sort(byKm);
+  const part = 20, cap = Math.max(2, Math.ceil(limit / Math.max(1, totalKm / part))), perPart = {}, perKind = {}, out = new Set();
+  const take = x => { out.add(x); perKind[x.kind] = (perKind[x.kind] || 0) + 1; };
+  for (const x of all) { const k = Math.floor(x.km / part); if (out.size < limit && (perPart[k] || 0) < Math.min(cap, limit > 30 ? cap : 5)) { perPart[k] = (perPart[k] || 0) + 1; take(x); } }
+  for (const x of all) if (!out.has(x) && (perKind[x.kind] || 0) < 3) take(x);
+  return [...out].sort(byKm);
 }
 
 // Początek artykułu, przycięty na końcu zdania.

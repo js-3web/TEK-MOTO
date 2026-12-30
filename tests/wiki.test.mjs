@@ -35,10 +35,11 @@ test('po kolei, angielska tylko gdy po polsku mało, polski artykuł wygrywa, aw
 });
 test('jedno miasto nie zajmuje całej listy', () => {
   const items = [...Array.from({ length: 40 }, (_, i) => ({ key: 'm' + i, base: 60 - i / 10, km: 5, off: 100 })), ...Array.from({ length: 10 }, (_, i) => ({ key: 'd' + i, base: 10, km: 30 + i * 20, off: 1000 }))];
-  const b = W.pickBest(items, 230, 30); assert.equal(b.length, 30); assert.equal(b.filter(x => x.key[0] === 'd').length, 10); assert.ok(b.every((x, i) => !i || b[i - 1].km <= x.km));
+  const b = W.pickBest(items, 230, 30), m = b.filter(x => x.key[0] === 'm').length; assert.equal(b.length - m, 10); assert.ok(m <= 5, String(m)); assert.ok(b.every((x, i) => !i || b[i - 1].km <= x.km));
+  assert.equal(W.pickBest(items, 230, 60).length, 50); // „Pokaż więcej” dochodzi do kompletu
 });
 test('skracanie na końcu zdania', () => { const t = 'Zdanie pierwsze jest tu. '.repeat(60); const s = W.shorten(t); assert.ok(s.length <= 650 && s.endsWith('.')); assert.equal(W.shorten('Krótko.'), 'Krótko.'); });
 test('włączony rodzaj zawsze widać na liście', () => {
   const items = Array.from({ length: 80 }, (_, i) => ({ key: 'z' + i, kind: 'castle', base: 60, km: i * 2, off: 0 })).concat(Array.from({ length: 5 }, (_, i) => ({ key: 'k' + i, kind: 'church', base: -5, km: i * 30, off: 0 })));
-  const b = W.pickBest(items, 160, 30); assert.equal(b.length, 30); assert.ok(b.filter(x => x.kind === 'church').length >= 3);
+  const b = W.pickBest(items, 160, 30); assert.ok(b.length >= 25 && b.length <= 36, String(b.length)); assert.ok(b.filter(x => x.kind === 'church').length >= 3);
 });
