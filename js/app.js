@@ -7,6 +7,7 @@
 
 import * as G from './geo.js';
 import { planStops } from './geo.js';
+import * as W from './wiki.js';
 import { parseGpx, joinTracks, writeGpx } from './gpx.js';
 import { splitToLinks } from './gmaps.js';
 import * as S from './services.js';
@@ -18,7 +19,7 @@ import { initLibrary } from './library.js';
 import { initNav } from './nav.js';
 import { loadSettings, saveSettings, saveLayer, deleteLayer, listLayers } from './store.js';
 
-const VERSION = '0.11.4';
+const VERSION = '0.12.0';
 const $ = id => document.getElementById(id);
 // ikona z zestawu w index.html (<symbol id="i-...">)
 const ic = name => `<svg class="ic"><use href="#i-${name}"/></svg>`;
@@ -71,6 +72,7 @@ const layers = {
   weather: L.layerGroup().addTo(map),
   fuel: L.layerGroup().addTo(map),
   places: L.layerGroup().addTo(map),
+  wiki: L.layerGroup().addTo(map),
   days: L.layerGroup().addTo(map),
   me: L.layerGroup().addTo(map),
 };
@@ -697,7 +699,7 @@ function setRoute(route, fit = true) {
   route.curv = G.bendiness(route.pts);
   route.asc = G.ascent(route.pts);
   if (fit !== null) { // nowa trasa (nie edycja): stare stacje, miejsca, historia i podział na dni są nieaktualne
-    state.fuelRaw = null; state.history = []; state.places = {};
+    state.fuelRaw = null; state.history = []; state.places = {}; state.wiki = null;
     state.trip = { days: 1, hour: state.trip.hour, ends: null, lodging: {}, ...route.trip };
   } else if (state.trip.ends && prev) { // edycja: granice dni przesuwamy proporcjonalnie do nowej długości
     state.trip.ends = state.trip.ends.map(e => e / prev.lengthM * route.lengthM);
@@ -705,7 +707,7 @@ function setRoute(route, fit = true) {
   state.route = route; state.weather = []; state.fuel = []; state.wxCache = null;
   layers.weather.clearLayers(); layers.fuel.clearLayers();
   $('weatherOut').innerHTML = ''; $('bestOut').innerHTML = ''; $('fuelOut').innerHTML = ''; $('editInfo').innerHTML = '';
-  drawRoute(fit !== null); renderPlaces();
+  drawRoute(fit !== null); renderPlaces(); renderWiki();
   if (fit !== null) fitRoute(route.pts, fit ? 15 : 13);
   renderSummary(); renderEditor(); renderWhen(); renderSurface();
   if (state.planType === 'stages') renderWaypoints();
@@ -1410,7 +1412,8 @@ $('placeCats').onclick = e => {
     if (state.route === r) state.places[cat] = found;
   }).then(renderPlaces);
 };
-let placeList = [];
+let placeList = [], wikiList = [];
+const sameSpot = (p, m) => Math.abs(m.lat - p.lat) < 1e-5 && Math.abs(m.lon - p.lon) < 1e-5;
 const isMark = p => state.route.marks.some(m => Math.abs(m.lat - p.lat) < 1e-5 && Math.abs(m.lon - p.lon) < 1e-5);
 function renderPlaces() {
   layers.places.clearLayers();
@@ -1426,7 +1429,7 @@ function renderPlaces() {
   placeList.forEach((p, i) => L.marker([p.lat, p.lon], { icon: L.divIcon({ className: '', html: `<span class="place-pin${isMark(p) ? ' star' : ''}">${ic(S.PLACE_CATS[p.cat].icon)}</span>`, iconSize: [26, 26] }) })
     .bindPopup(`<b>${esc(p.name)}</b><br>km ${p.km.toFixed(0)}, ${info(p)}<div class="popbtns"><button data-pl="go:${i}">Dodaj zjazd</button><button data-pl="star:${i}" class="alt">${isMark(p) ? 'Usuń z pliku GPX' : 'Zapisz w pliku GPX'}</button></div>`).addTo(layers.places));
   // gwiazdki spoza aktualnie pokazanych kategorii też rysujemy
-  r.marks.filter(m => !placeList.some(p => Math.abs(m.lat - p.lat) < 1e-5 && Math.abs(m.lon - p.lon) < 1e-5)).forEach(m => L.marker([m.lat, m.lon], { icon: L.divIcon({ className: '', html: `<span class="place-pin star">${ic('star')}</span>`, iconSize: [26, 26] }) }).bindPopup(esc(m.name)).addTo(layers.places));
+  r.marks.filter(m => !wikiList.some(p => sameSpot(p, m)) && !placeList.some(p => Math.abs(m.lat - p.lat) < 1e-5 && Math.abs(m.lon - p.lon) < 1e-5)).forEach(m => L.marker([m.lat, m.lon], { icon: L.divIcon({ className: '', html: `<span class="place-pin star">${ic('star')}</span>`, iconSize: [26, 26] }) }).bindPopup(esc(m.name)).addTo(layers.places));
   $('placeOut').innerHTML = (r.marks.length ? `<div class="callout">W pliku GPX: ${r.marks.map(m => esc(m.name)).join(', ')}.</div>` : '') +
     (!cats.length ? '' : placeList.length ? '<ul class="list">' + placeList.map((p, i) => `<li><span class="place-pin${isMark(p) ? ' star' : ''}">${ic(S.PLACE_CATS[p.cat].icon)}</span><span class="grow"><b>km ${p.km.toFixed(0)}</b> ${esc(p.name)}<div class="sub">${info(p)}</div></span>
       <button class="ghost starbtn" data-pl="star:${i}" aria-pressed="${isMark(p)}" aria-label="${isMark(p) ? 'usuń z pliku GPX' : 'zapisz w pliku GPX'}">${ic('star')}</button><button class="secondary" data-pl="go:${i}">Zjazd</button></li>`).join('') + '</ul>' + (total > 80 ? `<p class="hint">Pokazuję 80 najbliższych trasy z ${total}. Zmniejsz odległość w zakładce Więcej, żeby zawęzić.</p>` : '')
@@ -1440,6 +1443,64 @@ document.addEventListener('click', e => {
   if (isMark(p)) r.marks = r.marks.filter(m => !(Math.abs(m.lat - p.lat) < 1e-5 && Math.abs(m.lon - p.lon) < 1e-5));
   else r.marks = [...r.marks, { lat: p.lat, lon: p.lon, name: p.name }];
   renderPlaces();
+}, true);
+
+// ---------------- WARTO ZOBACZYĆ (Wikipedia) ----------------
+// state.wiki = { items: wszystkie znalezione, radius: do ilu metrów od trasy, off: wyłączone rodzaje, texts: przeczytane wstępy }
+$('wikiBtn').onclick = () => busy($('wikiBtn'), async () => {
+  const r = needRoute(), radius = +$('wikiRadius').value;
+  const res = await W.wikiAlong(r.pts, r.lengthM, radius, S.getJson, (i, n) => { $('wikiBtn').textContent = `Szukam, część ${i} z ${n}`; });
+  if (state.route !== r) return; // w trakcie szukania zmieniłeś trasę
+  state.wiki = { ...res, radius, off: state.wiki?.off || new Set(['church']), texts: state.wiki?.texts || new Map(), limit: 30, open: null };
+}).then(() => { renderWiki(); renderPlaces(); });
+function wikiCard(p, i, popup) {
+  const t = state.wiki.texts.get(p.key), open = popup || state.wiki.open === p.key, on = isMark(p), k = W.WIKI_KINDS[p.kind];
+  return `${p.img ? `<img class="wiki-img" src="${esc(p.img)}" alt="" loading="lazy">` : `<span class="wiki-img none">${ic(k.icon)}</span>`}
+    <div class="grow"><b>${esc(p.title)}</b><div class="sub">km ${p.km.toFixed(0)}, ${p.off < 100 ? 'przy samej trasie' : kmTxt(p.off) + ' km od trasy'}</div>${p.desc && !t ? `<div class="sub">${esc(p.desc)}</div>` : ''}
+    ${open && t ? `<p class="wiki-text">${esc(t)}</p><div class="sub"><a href="${W.wikiUrl(p)}" target="_blank" rel="noopener">Cały artykuł</a>, tekst: Wikipedia, CC BY-SA 4.0${p.lang === 'en' ? ', po angielsku' : ''}</div>` : ''}
+    <div class="chips">${t && !popup ? `<button class="chip" data-wk="read:${i}">${open ? 'Zwiń' : 'Czytaj'}</button>` : t ? '' : `<button class="chip" data-wk="read:${i}">Czytaj</button>`}${p.peak ? '' : `<button class="chip" data-wk="go:${i}">Zjazd</button>`}<button class="chip${on ? ' on' : ''}" data-wk="star:${i}" aria-pressed="${on}">${ic('star')}${on ? 'W pliku GPX' : 'Do GPX'}</button>${popup ? '' : `<button class="chip" data-wk="map:${i}">Mapa</button>`}</div></div>`;
+}
+const wikiPins = [];
+// Na telefonie mapę zasłania z góry panel trasy, a z dołu wysuwany panel. Dymek ma się zmieścić pomiędzy nimi.
+function popRoom(pop) {
+  const m = map.getContainer().getBoundingClientRect(), a = document.querySelector('#summary')?.getBoundingClientRect(), b = $('sheet').getBoundingClientRect(), wide = wideQuery.matches;
+  const top = a?.height ? Math.max(0, a.bottom - m.top) : 0, bottom = wide ? 0 : Math.max(0, m.bottom - b.top);
+  pop.options.autoPanPaddingTopLeft = [12, top + 12]; pop.options.autoPanPaddingBottomRight = [66, bottom + 12];
+  return Math.max(150, Math.min(420, m.height - top - bottom - 90));
+}
+function renderWiki() {
+  layers.wiki.clearLayers(); wikiPins.length = 0; wikiList = [];
+  const w = state.wiki, r = state.route, out = $('wikiOut'); if (!w || !r) { out.innerHTML = ''; return; }
+  const simp = G.simplify(r.pts, 20), cum = G.cumulative(simp);
+  const near = w.items.map(p => { const n = G.nearestOnLine(simp, [p.lat, p.lon]); return { ...p, km: (cum[n.i] + n.along) / 1000, off: n.d }; }).filter(p => p.off <= w.radius);
+  const count = {}; near.forEach(p => { count[p.kind] = (count[p.kind] || 0) + 1; });
+  const shown = near.filter(p => !w.off.has(p.kind)); wikiList = W.pickBest(shown, r.lengthM / 1000, w.limit);
+  wikiList.forEach((p, i) => { wikiPins[i] = L.marker([p.lat, p.lon], { icon: L.divIcon({ className: '', html: `<span class="place-pin wiki${isMark(p) ? ' star' : ''}">${ic(W.WIKI_KINDS[p.kind].icon)}</span>`, iconSize: [26, 26] }), title: p.title })
+    .bindPopup(m => { const h = popRoom(m.getPopup()); return `<div class="wiki-pop" style="max-height:${h}px">${wikiCard(p, i, true)}</div>`; }, { maxWidth: 290, minWidth: 250 }).addTo(layers.wiki); });
+  out.innerHTML = (w.failed ? `<div class="alert warn">${ic('sight')}<span>Wikipedia nie odpowiedziała dla ${w.failed} z ${w.of} części trasy. Lista może być niepełna, spróbuj jeszcze raz.</span></div>` : '') +
+    (near.length ? `<div class="chips wiki-kinds">${Object.entries(W.WIKI_KINDS).filter(([k]) => count[k]).map(([k, c]) => `<button class="chip${w.off.has(k) ? '' : ' on'}" data-wkind="${k}" aria-pressed="${!w.off.has(k)}">${ic(c.icon)}${c.label} ${count[k]}</button>`).join('')}</div>` : '') +
+    (wikiList.length ? `<ul class="list wiki">${wikiList.map((p, i) => `<li>${wikiCard(p, i)}</li>`).join('')}</ul>` + (shown.length > wikiList.length ? `<button class="secondary wide" data-wkmore>Pokaż więcej, jest jeszcze ${shown.length - wikiList.length}</button>` : '')
+      : `<p class="hint">${near.length ? 'Wszystkie rodzaje miejsc są wyłączone. Stuknij któryś powyżej.' : `Nic ciekawego do ${w.radius / 1000} km od trasy. Zwiększ odległość.`}</p>`);
+}
+document.addEventListener('click', async e => {
+  const q = s => e.target.closest?.(s), w = state.wiki; if (!w) return;
+  const kind = q('[data-wkind]')?.dataset.wkind; if (kind) { w.off.has(kind) ? w.off.delete(kind) : w.off.add(kind); renderWiki(); renderPlaces(); return; }
+  if (q('[data-wkmore]')) { w.limit += 30; renderWiki(); return; }
+  const btn = q('[data-wk]'); if (!btn) return;
+  const [act, i] = btn.dataset.wk.split(':'), p = wikiList[+i], r = state.route, popup = !!btn.closest('.wiki-pop'); if (!p || !r) return;
+  const read = async () => { if (!w.texts.has(p.key)) w.texts.set(p.key, await W.wikiText(p, S.getJson)); return w.texts.get(p.key); };
+  const reopen = () => { const n = wikiList.findIndex(x => x.key === p.key); if (popup && n >= 0) wikiPins[n].openPopup(); }; // po przerysowaniu pinezek dymek trzeba otworzyć na nowo
+  if (act === 'map') { setSheet('min'); map.setView([p.lat, p.lon], 14, { animate: false }); setTimeout(() => wikiPins[wikiList.findIndex(x => x.key === p.key)]?.openPopup(), 380); } // panel musi najpierw zjechać na dół
+  if (act === 'read') { if (!popup && w.open === p.key) { w.open = null; return renderWiki(); } await busy(btn, read); if (!w.texts.has(p.key) || state.wiki !== w) return; if (!popup) w.open = p.key; renderWiki(); reopen(); }
+  if (act === 'go') { map.closePopup(); busy(btn, () => insertDetour([p.lat, p.lon], `Zjazd: ${p.title}`)); }
+  if (act === 'star') {
+    if (isMark(p)) r.marks = r.marks.filter(m => !sameSpot(p, m));
+    else { // opis dociągamy w tle i dopisujemy do punktu: OsmAnd pokaże go potem bez internetu
+      const m = { lat: p.lat, lon: p.lon, name: p.title, desc: p.desc, url: W.wikiUrl(p) }; r.marks = [...r.marks, m];
+      read().then(t => { m.desc = `${t} (Wikipedia, CC BY-SA 4.0)`; }).catch(() => { });
+    }
+    renderWiki(); renderPlaces(); reopen();
+  }
 }, true);
 
 // ---------------- PALIWO ----------------
@@ -1644,7 +1705,7 @@ library = initLibrary({ $, esc, ic, busy, toast, state, shareFiles, applyTheme, 
     setRoute({ ...r, trip: r.trip || undefined, fromPlan: !!r.plan }); setSheet('min');
   } });
 wideQuery.addEventListener?.('change', () => { updateControlsOffset(); map.invalidateSize(); });
-renderWhen(); renderPlaces(); library.fromHash();
+renderWhen(); renderPlaces(); renderWiki(); library.fromHash();
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(err => console.warn('SW:', err));
 }

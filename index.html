@@ -53,6 +53,8 @@
       <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 7h4l2-3h4l2 3h4v13H4z"/><circle cx="12" cy="13" r="4"/></symbol>
       <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-5.700-5.700L12 7"/><path d="M14 10a4 4 0 0 0-6-.5l-3 3a4 4 0 0 0 5.700 5.700L12 17"/></symbol>
       <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z"/></symbol>
+      <symbol id="i-museum" viewBox="0 0 24 24"><path d="M3 9.500L12 4l9 5.500zM5 9.500V18M9.700 9.500V18M14.300 9.500V18M19 9.500V18M3 20.500h18"/></symbol>
+      <symbol id="i-church" viewBox="0 0 24 24"><path d="M12 2v6M9.800 4.200h4.400M12 8l5 4v9H7v-9zM3 21v-6l4-2M21 21v-6l-4-2M10.500 21v-4h3v4"/></symbol>
       <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3l2.700 5.800 6.300.8-4.600 4.400 1.200 6.300L12 17.200 6.400 20.300l1.200-6.300L3 9.600l6.300-.8z"/></symbol>
       <symbol id="i-nav" viewBox="0 0 24 24"><path d="M12 3l7.500 18L12 16.800 4.500 21z"/></symbol>
       <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9.500v5h3.500L13 19V5L7.500 9.500z"/><path d="M16.500 9a4.200 4.200 0 0 1 0 6M19 6.500a8 8 0 0 1 0 11"/></symbol>
@@ -229,7 +231,14 @@
       <div class="section-head"><h3>Paliwo</h3></div>
       <button id="fuelBtn" class="primary wide"><svg class="ic"><use href="#i-fuel"/></svg>Znajdź stacje wzdłuż trasy</button>
       <div id="fuelOut"></div>
-      <div class="section-head"><h3>Ciekawe miejsca</h3></div>
+      <div class="section-head"><h3>Warto zobaczyć</h3></div>
+      <div class="pair wiki-go">
+        <button id="wikiBtn" class="primary"><svg class="ic"><use href="#i-sight"/></svg>Szukaj w Wikipedii</button>
+        <select id="wikiRadius" aria-label="Jak daleko od trasy szukać"><option value="1000">do 1 km</option><option value="3000">do 3 km</option><option value="5000" selected>do 5 km</option><option value="10000">do 10 km</option></select>
+      </div>
+      <p class="hint">Zamki, przełęcze, muzea i przyroda wzdłuż trasy, ze zdjęciem i krótkim opisem. „Do GPX” dodaje miejsce z opisem do pliku, więc przeczytasz go w OsmAnd bez zasięgu.</p>
+      <div id="wikiOut"></div>
+      <div class="section-head"><h3>Postoje i usługi</h3></div>
       <div id="placeCats" class="chips"></div>
       <div id="placeOut"></div>
       <p class="hint">Dane z OpenStreetMap mogą być nieaktualne, sprawdź godziny otwarcia przed wyjazdem. Zasięg liczony z zakładki Więcej: zbiornik, spalanie, rezerwa.</p>

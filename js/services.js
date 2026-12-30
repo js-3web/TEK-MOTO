@@ -23,7 +23,7 @@ async function throttle(host, ms = 1100) {
 }
 
 // Publiczne serwery czasem gubią połączenie. Zwykłe pobranie danych ponawiamy raz po 1,5 s.
-async function getJson(url, opts = {}, timeoutMs = 30000) {
+export async function getJson(url, opts = {}, timeoutMs = 30000) {
   try { return await getJsonOnce(url, opts, timeoutMs); }
   catch (e) { if (!e.network || opts.method === 'POST') throw e; await new Promise(r => setTimeout(r, 1500)); return getJsonOnce(url, opts, timeoutMs); }
 }

@@ -58,7 +58,7 @@ export function writeGpx(name, pts, wpts = []) {
     '<gpx version="1.1" creator="TEK-MOTO" xmlns="http://www.topografix.com/GPX/1/1">',
     `<metadata><name>${esc(name)}</name><time>${new Date().toISOString()}</time></metadata>`
   ];
-  for (const w of wpts) lines.push(`<wpt lat="${w.lat.toFixed(6)}" lon="${w.lon.toFixed(6)}"><name>${esc(w.name)}</name></wpt>`);
+  for (const w of wpts) lines.push(`<wpt lat="${w.lat.toFixed(6)}" lon="${w.lon.toFixed(6)}"><name>${esc(w.name)}</name>${w.desc ? `<desc>${esc(w.desc)}</desc>` : ''}${w.url ? `<link href="${esc(w.url)}"/>` : ''}</wpt>`);
   lines.push(`<trk><name>${esc(name)}</name><trkseg>`);
   for (const p of pts) {
     const e = p[2] != null && !isNaN(p[2]) ? `<ele>${(+p[2]).toFixed(1)}</ele>` : '';

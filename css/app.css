@@ -411,3 +411,15 @@ body.driving #toast { z-index: 3100; bottom: calc(150px + var(--safe-b)); left: 
 #navBack { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); min-height: 54px; display: inline-flex; align-items: center; gap: 7px; padding: 6px 16px 6px 12px; background: var(--signal); color: var(--signal-ink); border: 0; font-weight: 700; box-shadow: var(--shadow); }
 #navBack.hidden { display: none; }
 #nav.zoomed #navScale, #nav.zoomed #navBack { top: 10px; transform: none; }
+
+/* Warto zobaczyć: miejsca z Wikipedii */
+.wiki-go { grid-template-columns: 1fr auto; } .wiki-go select { min-width: 104px; }
+.list.wiki li { align-items: flex-start; padding: 12px 0; }
+.wiki-img { width: 76px; height: 76px; border-radius: 12px; object-fit: cover; flex-shrink: 0; background: var(--moss-soft); }
+.wiki-img.none { display: grid; place-items: center; color: var(--moss); } .wiki-img.none .ic { width: 28px; height: 28px; }
+.wiki-text { margin: 6px 0 4px; font-size: 15px; line-height: 1.45; }
+.list.wiki .chips, .wiki-pop .chips { margin-top: 8px; }
+.wiki-kinds { margin: 10px 0 4px; }
+.place-pin.wiki:not(.star) { background: var(--moss); color: var(--card); border-color: var(--card); }
+.wiki-pop { overflow-y: auto; } .wiki-pop .wiki-img { width: 100%; height: 120px; margin-bottom: 8px; } .wiki-pop .wiki-img.none { display: none; }
+.wiki-pop .sub { color: var(--ink-2); font-size: 13px; } .wiki-pop b { font-size: 16px; }

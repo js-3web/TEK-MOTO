@@ -16,7 +16,7 @@ Prywatna aplikacja webowa (PWA) do planowania wyjazdów motocyklem. Działa na i
 | Plan | **Trasa do celu** (szybka; **kręta**: najpierw zakręty, potem widoki; **widokowa**: najpierw widoki, potem zakręty) albo **losowa pętla** o zadanej długości i kierunku. Linię trasy można przytrzymać i przeciągnąć na inną drogę. Sprawdzanie nawierzchni i możliwych zakazów wjazdu |
 | Teren | Ślady TET i RATS zapisane w telefonie, edytor odcinków: dojazd, powrót inną drogą, zjazd na stację, wycinanie, omijanie asfaltem, cofanie |
 | Termin | Pogoda na godzinę przejazdu, podpowiedź najlepszego dnia i godziny wyjazdu, zachód słońca, podział na dni z noclegami |
-| Po drodze | Stacje i plan tankowania, jedzenie, widoki, atrakcje, odpoczynek, kempingi, serwisy moto |
+| Po drodze | Stacje i plan tankowania, ciekawe miejsca z Wikipedii (zdjęcie, opis, zapis do GPX), jedzenie, widoki, atrakcje, odpoczynek, kempingi, serwisy moto |
 | Eksport | Jeden plik GPX do OsmAnd (z punktami: stacje, noclegi, wybrane miejsca), linki do Google Maps |
 | Trasy | Foldery, notatki, „przejechana”, kopia zapasowa do pliku, przesyłanie trasy kodami QR lub linkiem |
 | Więcej | Asystent AI (własny klucz) i ustawienia |
@@ -99,6 +99,7 @@ npm test                       # testy (wymaga Node.js 22+)
 | CORINE Land Cover 2018 (EEA) | krajobraz (pierwsze źródło) | dane Copernicus, otwarte, z podaniem źródła |
 | ESA WorldCover 2021 (Terrascope) | krajobraz (gdy CORINE nie odpowiada) | CC BY 4.0, z podaniem źródła |
 | Terrain Tiles (AWS) | wysokości | otwarte dane, z podaniem źródła |
+| Wikipedia (pl, en) | ciekawe miejsca i opisy | teksty CC BY-SA 4.0 z podaniem źródła, zapytania po kolei |
 | Overpass API | stacje paliw | publiczny serwer, rozsądne użycie |
 | Anthropic API | asystent AI | płatne wg zużycia, własny klucz |
 
