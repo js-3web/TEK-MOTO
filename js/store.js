@@ -18,14 +18,15 @@ const DEFAULTS = {
   gmSegKm: 80,          // długość odcinka linku Google Maps
   gmPerSeg: 9,          // punkty pośrednie w linku (max 9)
   weatherStepKm: 25,    // co ile km sprawdzać pogodę
-  navVoice: true,       // nawigacja mówi, gdzie skręcić
-  apiKey: '',
-  model: 'claude-sonnet-5-5'
+  navVoice: true        // nawigacja mówi, gdzie skręcić
 };
 
 export function loadSettings() {
-  try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem('tekmoto.settings') || '{}') }; }
-  catch { return { ...DEFAULTS }; }
+  try {
+    const { apiKey, model, ...saved } = JSON.parse(localStorage.getItem('tekmoto.settings') || '{}'), s = { ...DEFAULTS, ...saved };
+    if (apiKey != null || model != null) saveSettings(s); // sprzątanie po usuniętym asystencie AI: klucz znika z telefonu
+    return s;
+  } catch { return { ...DEFAULTS }; }
 }
 export function saveSettings(s) {
   try { localStorage.setItem('tekmoto.settings', JSON.stringify(s)); } catch { }

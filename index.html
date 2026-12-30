@@ -26,8 +26,7 @@
       <symbol id="i-weather" viewBox="0 0 24 24"><circle cx="8" cy="8" r="3"/><path d="M8 2v1.5M2 8h1.5M3.8 3.8l1 1M12.2 3.8l-1 1"/><path d="M8.5 20h9a3.5 3.5 0 0 0 .4-7 5 5 0 0 0-9.5-1A4 4 0 0 0 8.5 20z"/></symbol>
       <symbol id="i-fuel" viewBox="0 0 24 24"><path d="M4 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16"/><path d="M3 21h12M4 10h10"/><path d="M14 8l3 3v6a1.5 1.5 0 0 0 3 0V9l-3-3"/></symbol>
       <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></symbol>
-      <symbol id="i-ai" viewBox="0 0 24 24"><path d="M11 3l1.8 5.2L18 10l-5.2 1.8L11 17l-1.8-5.2L4 10l5.2-1.8z"/><path d="M19 14l.8 2.2L22 17l-2.2.8L19 20l-.8-2.2L16 17l2.2-.8z"/></symbol>
-      <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9L7 7M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></symbol>
+      <symbol id="i-gear" viewBox="0 0 24 24"><path d="M10.2 4.9L10.5 2.2L13.5 2.2L13.8 4.9L15.8 5.7L17.8 4.0L20.0 6.2L18.3 8.2L19.1 10.2L21.8 10.5L21.8 13.5L19.1 13.8L18.3 15.8L20.0 17.8L17.8 20.0L15.8 18.3L13.8 19.1L13.5 21.8L10.5 21.8L10.2 19.1L8.2 18.3L6.2 20.0L4.0 17.8L5.7 15.8L4.9 13.8L2.2 13.5L2.2 10.5L4.9 10.2L5.7 8.2L4.0 6.2L6.2 4.0L8.2 5.7z"/><circle cx="12" cy="12" r="3.1"/></symbol>
       <symbol id="i-locate" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></symbol>
       <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></symbol>
       <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></symbol>
@@ -94,7 +93,7 @@
       <button data-tab="fuel"><svg class="ic duo"><use href="#i-stops"/></svg><span>Po drodze</span></button>
       <button data-tab="export"><svg class="ic"><use href="#i-export"/></svg><span>Eksport</span></button>
       <button data-tab="lib"><svg class="ic"><use href="#i-folder"/></svg><span>Trasy</span></button>
-      <button data-tab="settings"><svg class="ic"><use href="#i-gear"/></svg><span>Więcej</span></button>
+      <button data-tab="settings"><svg class="ic"><use href="#i-gear"/></svg><span>Opcje</span></button>
     </nav>
 
     <div class="tab active" id="tab-plan">
@@ -243,7 +242,7 @@
       <div class="section-head"><h3>Postoje i usługi</h3></div>
       <div id="placeCats" class="chips"></div>
       <div id="placeOut"></div>
-      <p class="hint">Dane z OpenStreetMap mogą być nieaktualne, sprawdź godziny otwarcia przed wyjazdem. Zasięg liczony z zakładki Więcej: zbiornik, spalanie, rezerwa.</p>
+      <p class="hint">Dane z OpenStreetMap mogą być nieaktualne, sprawdź godziny otwarcia przed wyjazdem. Zasięg liczony z zakładki Opcje: zbiornik, spalanie, rezerwa.</p>
     </div>
 
     <div class="tab" id="tab-export">
@@ -290,18 +289,10 @@
         <button id="backupBtn" class="secondary"><svg class="ic"><use href="#i-save"/></svg>Zrób kopię</button>
         <label class="file plain"><svg class="ic"><use href="#i-file"/></svg>Przywróć<input id="restoreFile" type="file" accept=".json,application/json"></label>
       </div>
-      <p class="hint">Kopia zawiera trasy, wczytane ślady i ustawienia, ale nie klucz API. Na iPhonie wybierz „Zachowaj w Plikach”, najlepiej w iCloud Drive.</p>
+      <p class="hint">Kopia zawiera trasy, wczytane ślady i ustawienia. Na iPhonie wybierz „Zachowaj w Plikach”, najlepiej w iCloud Drive.</p>
     </div>
 
     <div class="tab" id="tab-settings">
-      <div class="section-head"><h3>Asystent AI</h3></div>
-      <textarea id="aiPrompt" rows="4" placeholder="Np. pętla ok. 250 km z Lublina przez Roztocze, kręte drogi, powrót przed 18:00."></textarea>
-      <div class="pair">
-        <button id="aiPlan" class="primary"><svg class="ic"><use href="#i-ai"/></svg>Zaplanuj trasę</button>
-        <button id="aiReview" class="secondary">Oceń obecną trasę</button>
-      </div>
-      <div id="aiOut" class="ai"></div>
-      <p class="hint">AI może się mylić, zwłaszcza co do legalności dróg leśnych — sprawdzaj oznakowanie na miejscu. Każde zapytanie kosztuje kilka groszy z Twojego konta Anthropic.</p>
       <div class="section-head"><h3>Wygląd</h3></div>
       <label class="inline">Motyw
         <select id="s-theme"><option value="auto">jak w telefonie</option><option value="day">dzień</option><option value="night">noc</option></select></label>
@@ -325,11 +316,8 @@
         <label>Odcinek Google (km)<input id="s-gmSegKm" type="number"></label>
         <label>Punkty w linku Google<input id="s-gmPerSeg" type="number" min="1" max="9"></label>
       </div>
-      <div class="section-head"><h3>Klucz do asystenta AI</h3></div>
-      <label>Klucz API Anthropic<input id="s-apiKey" type="password" placeholder="sk-ant-..." autocomplete="off"></label>
-      <label>Model<input id="s-model" type="text"></label>
       <button id="saveSettings" class="primary wide">Zapisz ustawienia</button>
-      <p class="hint">Klucz zostaje tylko w tym telefonie i trafia wyłącznie do api.anthropic.com. Mapy © autorzy OpenStreetMap, OpenTopoMap. Trasy: OSRM, BRouter. Krajobraz: © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium; CORINE Land Cover 2018, © Unia Europejska, Copernicus/EEA. Wysokości: Terrain Tiles (Mapzen, AWS Open Data). Pogoda: Open-Meteo. Pismo: Barlow (SIL OFL). Kody QR: qrcode-generator (MIT), jsQR (Apache 2.0). Wersja <span id="ver"></span>.</p>
+      <p class="hint">Mapy © autorzy OpenStreetMap, OpenTopoMap. Trasy: OSRM, BRouter. Krajobraz: © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium; CORINE Land Cover 2018, © Unia Europejska, Copernicus/EEA. Wysokości: Terrain Tiles (Mapzen, AWS Open Data). Pogoda: Open-Meteo. Pismo: Barlow (SIL OFL). Kody QR: qrcode-generator (MIT), jsQR (Apache 2.0). Wersja <span id="ver"></span>.</p>
     </div>
   </section>
 

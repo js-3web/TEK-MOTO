@@ -82,8 +82,7 @@ export function initLibrary(ctx) {
   // ---------- kopia zapasowa ----------
   // Zwykły plik tekstowy JSON: ten sam zapis, w jakim trasy leżą w pamięci aplikacji.
   $('backupBtn').onclick = () => busy($('backupBtn'), async () => {
-    const { apiKey, ...settings } = state.settings; // klucza API celowo nie zapisujemy do pliku
-    const data = { app: 'TEK-MOTO', v: 1, created: new Date().toISOString(), settings, routes: await listRoutes(), layers: await listLayers() };
+    const data = { app: 'TEK-MOTO', v: 1, created: new Date().toISOString(), settings: state.settings, routes: await listRoutes(), layers: await listLayers() };
     const d = new Date(), name = `TEK-MOTO kopia ${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.json`;
     const sent = await ctx.shareFiles([new File([JSON.stringify(data)], name, { type: 'application/json' })], 'Kopia TEK-MOTO');
     if (sent === false) return; // anulowano udostępnianie
@@ -102,7 +101,7 @@ export function initLibrary(ctx) {
       for (const r of nr) await saveRoute(r);
       for (const l of nl) await saveLayer(l);
       if (d.settings && confirm('Przywrócić też ustawienia (spalanie, prędkości, wygląd)?')) {
-        for (const k of Object.keys(state.settings)) if (k !== 'apiKey' && typeof d.settings[k] === typeof state.settings[k]) state.settings[k] = d.settings[k];
+        for (const k of Object.keys(state.settings)) if (typeof d.settings[k] === typeof state.settings[k]) state.settings[k] = d.settings[k];
         saveSettings(state.settings); ctx.applyTheme();
       }
       await ctx.reloadLayers(); await render();

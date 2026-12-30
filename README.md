@@ -19,7 +19,7 @@ Prywatna aplikacja webowa (PWA) do planowania wyjazdów motocyklem. Działa na i
 | Po drodze | Stacje i plan tankowania, ciekawe miejsca z Wikipedii (zdjęcie, opis, zapis do GPX), jedzenie, widoki, atrakcje, odpoczynek, kempingi, serwisy moto |
 | Eksport | Jeden plik GPX do OsmAnd (z punktami: stacje, noclegi, wybrane miejsca), linki do Google Maps |
 | Trasy | Foldery, notatki, „przejechana”, kopia zapasowa do pliku, przesyłanie trasy kodami QR lub linkiem |
-| Więcej | Asystent AI (własny klucz) i ustawienia |
+| Opcje | Motyw, motocykl i zasięg, planowanie |
 
 Na szerokim ekranie (od 900 px) panel stoi z lewej strony, więc wygodnie planuje się na laptopie.
 
@@ -101,11 +101,13 @@ npm test                       # testy (wymaga Node.js 22+)
 | Terrain Tiles (AWS) | wysokości | otwarte dane, z podaniem źródła |
 | Wikipedia (pl, en) | ciekawe miejsca i opisy | teksty CC BY-SA 4.0 z podaniem źródła, zapytania po kolei |
 | Overpass API | stacje paliw | publiczny serwer, rozsądne użycie |
-| Anthropic API | asystent AI | płatne wg zużycia, własny klucz |
+
+## Planowanie poza telefonem
+
+Folder `narzedzia` służy do przygotowania trasy na komputerze: `trasa.mjs` robi link z planem i plik GPX, `kody.py` rysuje kod QR do zeskanowania w zakładce Trasy.
 
 ## Prywatność i ograniczenia
 
 - **Pliki TET i RATS nie są częścią repozytorium.** Regulamin TET zabrania ich rozpowszechniania i użycia komercyjnego, więc wczytujesz własne pliki, pobrane przez siebie.
-- Klucz API zostaje tylko w pamięci przeglądarki na Twoim telefonie. Nie wpisuj go na cudzym urządzeniu.
 - Trasa „kręta” jest przybliżeniem. Pewną krętość dają punkty pośrednie na znanych drogach.
 - Legalności dróg leśnych nie da się sprawdzić automatycznie. O tym, czy wolno wjechać, decyduje oznakowanie na miejscu.

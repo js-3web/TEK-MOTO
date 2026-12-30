@@ -1,7 +1,7 @@
 {
   "name": "TEK-MOTO planer tras",
   "short_name": "TEK-MOTO",
-  "description": "Planer tras motocyklowych: GPX (TET, RATS), trasa szybka i kręta, pogoda na trasie, stacje paliw, eksport do OsmAnd i Google Maps, asystent AI.",
+  "description": "Planer tras motocyklowych: GPX (TET, RATS), trasa szybka i kręta, pogoda na trasie, stacje paliw, eksport do OsmAnd i Google Maps.",
   "lang": "pl",
   "start_url": "./",
   "scope": "./",

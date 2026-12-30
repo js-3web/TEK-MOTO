@@ -19,7 +19,7 @@ import { initLibrary } from './library.js';
 import { initNav } from './nav.js';
 import { loadSettings, saveSettings, saveLayer, deleteLayer, listLayers } from './store.js';
 
-const VERSION = '0.12.2';
+const VERSION = '0.13.0';
 const $ = id => document.getElementById(id);
 // ikona z zestawu w index.html (<symbol id="i-...">)
 const ic = name => `<svg class="ic"><use href="#i-${name}"/></svg>`;
@@ -1432,8 +1432,8 @@ function renderPlaces() {
   r.marks.filter(m => !wikiList.some(p => sameSpot(p, m)) && !placeList.some(p => Math.abs(m.lat - p.lat) < 1e-5 && Math.abs(m.lon - p.lon) < 1e-5)).forEach(m => L.marker([m.lat, m.lon], { icon: L.divIcon({ className: '', html: `<span class="place-pin star">${ic('star')}</span>`, iconSize: [26, 26] }) }).bindPopup(esc(m.name)).addTo(layers.places));
   $('placeOut').innerHTML = (r.marks.length ? `<div class="callout">W pliku GPX: ${r.marks.map(m => esc(m.name)).join(', ')}.</div>` : '') +
     (!cats.length ? '' : placeList.length ? '<ul class="list">' + placeList.map((p, i) => `<li><span class="place-pin${isMark(p) ? ' star' : ''}">${ic(S.PLACE_CATS[p.cat].icon)}</span><span class="grow"><b>km ${p.km.toFixed(0)}</b> ${esc(p.name)}<div class="sub">${info(p)}</div></span>
-      <button class="ghost starbtn" data-pl="star:${i}" aria-pressed="${isMark(p)}" aria-label="${isMark(p) ? 'usuń z pliku GPX' : 'zapisz w pliku GPX'}">${ic('star')}</button><button class="secondary" data-pl="go:${i}">Zjazd</button></li>`).join('') + '</ul>' + (total > 80 ? `<p class="hint">Pokazuję 80 najbliższych trasy z ${total}. Zmniejsz odległość w zakładce Więcej, żeby zawęzić.</p>` : '')
-      : `<p class="hint">Nic do ${state.settings.placeRadius} m od trasy. Zwiększ odległość w zakładce Więcej.</p>`);
+      <button class="ghost starbtn" data-pl="star:${i}" aria-pressed="${isMark(p)}" aria-label="${isMark(p) ? 'usuń z pliku GPX' : 'zapisz w pliku GPX'}">${ic('star')}</button><button class="secondary" data-pl="go:${i}">Zjazd</button></li>`).join('') + '</ul>' + (total > 80 ? `<p class="hint">Pokazuję 80 najbliższych trasy z ${total}. Zmniejsz odległość w zakładce Opcje, żeby zawęzić.</p>` : '')
+      : `<p class="hint">Nic do ${state.settings.placeRadius} m od trasy. Zwiększ odległość w zakładce Opcje.</p>`);
 }
 document.addEventListener('click', e => {
   const btn = e.target.closest?.('[data-pl]'); if (!btn) return;
@@ -1544,7 +1544,7 @@ function renderFuel() {
       <span class="fuel-pin" style="${isStop(s) ? 'background:var(--signal);border-color:var(--signal-ink);color:var(--signal-ink)' : ''}">${ic('fuel')}</span>
       <span class="grow"><b>km ${s.km.toFixed(0)}</b> ${esc(s.name)}<div class="sub">${isStop(s) ? 'proponowane tankowanie, ' : ''}${(s.off / 1000).toFixed(1)} km od trasy${s.hours ? ', ' + esc(s.hours) : ''}</div></span>
       <button class="secondary" data-st="${i}" aria-label="dodaj zjazd na stację">Zjazd</button></li>`).join('') + '</ul>';
-  if (!st.length) html += `<p class="hint">Brak stacji do ${state.settings.fuelRadius} m od trasy (serwer zwrócił ${stations.length} w okolicy). Zwiększ promień w zakładce Więcej.</p>`;
+  if (!st.length) html += `<p class="hint">Brak stacji do ${state.settings.fuelRadius} m od trasy (serwer zwrócił ${stations.length} w okolicy). Zwiększ promień w zakładce Opcje.</p>`;
   if (note) html = `<div class="alert warn">${esc(note)}</div>` + html;
   html += `<p class="hint">Źródło: ${esc(source)}. „Zjazd” dodaje dojazd do stacji i powrót na trasę.</p>`;
   drawProfile();
@@ -1624,59 +1624,9 @@ $('gpxExportParts').onclick = () => busy($('gpxExportParts'), async () => {
   await shareFiles(files, r.name);
   toast(`Wysłano ${files.length} pliki. W OsmAnd jedź po kolei: ${groups.map(g => g.name.slice(2)).join(', ')}.`, 5000);
 });
-// ---------------- AI ----------------
-const AI_SYSTEM = `Jesteś asystentem planowania wycieczek motocyklowych w Polsce i Europie.
-Motocykl: Triumph Tiger Explorer XCx (2017), 1215 cm³, zbiornik 20 l, opony 70/30 (szosa/teren).
-Kierowca uczy się jazdy w lekkim i średnim terenie. Odpowiadasz po polsku, konkretnie.
-Nigdy nie twierdzisz, że droga leśna lub gruntowa jest legalna do jazdy — przypominasz, by sprawdzić oznakowanie i zasady Lasów Państwowych.`;
-
-$('aiPlan').onclick = () => busy($('aiPlan'), async () => {
-  const want = $('aiPrompt').value.trim(); if (!want) throw new Error('Opisz, jaką trasę chcesz.');
-  const s = state.settings;
-  const prompt = `Zaplanuj trasę motocyklową: ${want}
-Zwróć WYŁĄCZNIE obiekt JSON (bez komentarza, bez \`\`\`) w formacie:
-{"nazwa":"krótka nazwa","punkty":[{"nazwa":"Miejscowość, gmina, Polska","lat":51.0,"lon":22.0}],"tryb":"very" (najpierw zakręty), "scenic" (najpierw widoki) lub "fast","uwagi":"2–4 zdania: co warto zobaczyć, na co uważać"}
-Daj 4–12 punktów w kolejności jazdy (pierwszy = start, ostatni = meta; przy pętli powtórz start). Wybieraj punkty leżące na drogach publicznych, które wymuszą przejazd ładnymi, krętymi drogami.`;
-  const txt = await S.askClaude({ apiKey: s.apiKey, model: s.model, system: AI_SYSTEM, prompt, maxTokens: 1500 });
-  const json = JSON.parse(txt.slice(txt.indexOf('{'), txt.lastIndexOf('}') + 1));
-  $('aiOut').textContent = `${json.nazwa}\n\n${json.uwagi || ''}\n\nSprawdzam punkty na mapie…`;
-  // AI potrafi pomylić współrzędne — weryfikujemy każdy punkt w Nominatim.
-  const wps = [];
-  for (const p of json.punkty) {
-    let use = { lat: p.lat, lon: p.lon, name: p.nazwa };
-    try {
-      const g = (await S.geocode(p.nazwa))[0];
-      if (g && (!isFinite(p.lat) || G.dist([g.lat, g.lon], [p.lat, p.lon]) < 30000)) use = { lat: g.lat, lon: g.lon, name: p.nazwa };
-    } catch { }
-    if (isFinite(use.lat) && isFinite(use.lon)) wps.push(use);
-  }
-  setPlanType('route'); state.waypoints = wps; renderWaypoints();
-  setMode(json.tryb === 'fast' ? 'fast' : json.tryb === 'scenic' ? 'scenic' : 'very');
-  $('aiOut').textContent = `${json.nazwa}\n\n${json.uwagi || ''}\n\nPunkty wstawione do zakładki Planer — wyznaczam trasę.`;
-  document.querySelector('#tabs [data-tab=plan]').click();
-  $('routeBtn').click();
-});
-
-$('aiReview').onclick = () => busy($('aiReview'), async () => {
-  const r = needRoute(), s = state.settings;
-  const summary = {
-    nazwa: r.name, dlugosc_km: +(r.lengthM / 1000).toFixed(0), kretosc_st_na_km: +r.curv.toFixed(0),
-    podjazdy_m: Math.round(r.asc), teren_km: +(r.bounds.filter(b => b.type === 'track').reduce((a, b) => a + b.to - b.from, 0) / 1000).toFixed(0), srednia_predkosc_kmh: Math.round(avgSpeed(r)), start: $('depart').value,
-    zasieg_km: +rangeKm().toFixed(0),
-    pogoda: state.weather.filter(w => w.ok).map(w => ({ km: +(w.m / 1000).toFixed(0), godz: fmtTime(w.t, true), temp: Math.round(w.temp), opad_mm: w.rain, szansa_opadu: w.prob, porywy: Math.round(w.gust), opis: S.wmo(w.code)[1] })),
-    stacje_km: state.fuel.map(f => +f.km.toFixed(0)),
-    nawierzchnia_km: r.surface ? Object.fromEntries(Object.entries(r.surface.totals).map(([k, v]) => [k, +(v / 1000).toFixed(1)])) : 'nie sprawdzono', dni: state.trip.days,
-    pogoda_sprawdzona: state.weather.length > 0, stacje_sprawdzone: state.fuel.length > 0
-  };
-  const q = $('aiPrompt').value.trim();
-  const prompt = `Oceń tę trasę i plan przejazdu. Dane (JSON): ${JSON.stringify(summary)}
-${q ? 'Pytanie kierowcy: ' + q : ''}
-Odpowiedz w punktach: 1) największe ryzyka (pogoda, paliwo, czas, zmrok), 2) konkretne zmiany, 3) czy plan jest realny. Max 200 słów. Jeśli pogoda lub stacje nie były sprawdzone, powiedz to.`;
-  $('aiOut').textContent = await S.askClaude({ apiKey: s.apiKey, model: s.model, system: AI_SYSTEM, prompt, maxTokens: 900 });
-});
 
 // ---------------- USTAWIENIA ----------------
-const SETTING_KEYS = ['theme', 'maxDetour', 'variants', 'speedRoad', 'speedOff', 'tank', 'consumption', 'reserve', 'fuelRadius', 'placeRadius', 'weatherStepKm', 'gmSegKm', 'gmPerSeg', 'apiKey', 'model'];
+const SETTING_KEYS = ['theme', 'maxDetour', 'variants', 'speedRoad', 'speedOff', 'tank', 'consumption', 'reserve', 'fuelRadius', 'placeRadius', 'weatherStepKm', 'gmSegKm', 'gmPerSeg'];
 function renderSettings() {
   SETTING_KEYS.forEach(k => $('s-' + k).value = state.settings[k]);
   $('rangeInfo').innerHTML = `Zasięg do rezerwy: <b>${rangeKm().toFixed(0)} km</b> (zbiornik ${state.settings.tank} l, rezerwa ${state.settings.reserve} l, spalanie ${state.settings.consumption} l/100 km).`;

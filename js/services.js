@@ -8,7 +8,6 @@
 //  - Nominatim (OpenStreetMap)       — wyszukiwanie miejscowości; limit: 1 zapytanie/s
 //  - Open-Meteo                      — prognoza pogody; dane na licencji CC BY 4.0
 //  - Overpass API + Nominatim         — stacje paliw z bazy OpenStreetMap
-//  - Anthropic (Claude)              — asystent AI; potrzebny WŁASNY klucz API
 
 import { sampleEvery, length } from './geo.js';
 import { mainShare } from './scenery.js';
@@ -294,26 +293,6 @@ export function parseWayTags(j) {
   }
   if (!out.length) throw new Error('BRouter: brak opisu dróg.');
   return out;
-}
-
-// ---------- Claude (asystent AI) ----------
-// Klucz API trzymamy tylko w pamięci tej przeglądarki (localStorage) i wysyłamy
-// wyłącznie do api.anthropic.com. Nagłówek "anthropic-dangerous-direct-browser-access"
-// jest wymagany, gdy wywołujemy API prosto z przeglądarki — nazwa ostrzega, że
-// klucz jest widoczny w przeglądarce, więc NIE udostępniaj nikomu tej aplikacji z wpisanym kluczem.
-export async function askClaude({ apiKey, model, system, prompt, maxTokens = 1500 }) {
-  if (!apiKey) throw new Error('Wpisz klucz API Anthropic w Ustawieniach.');
-  const j = await getJson('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: {
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-      'anthropic-dangerous-direct-browser-access': 'true',
-      'content-type': 'application/json'
-    },
-    body: JSON.stringify({ model, max_tokens: maxTokens, system, messages: [{ role: 'user', content: prompt }] })
-  }, 120000);
-  return (j.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n');
 }
 
 // ---------------- WSKAZÓWKI DO NAWIGACJI ----------------
