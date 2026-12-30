@@ -19,7 +19,7 @@ import { initLibrary } from './library.js';
 import { initNav } from './nav.js';
 import { loadSettings, saveSettings, saveLayer, deleteLayer, listLayers } from './store.js';
 
-const VERSION = '0.12.1';
+const VERSION = '0.12.2';
 const $ = id => document.getElementById(id);
 // ikona z zestawu w index.html (<symbol id="i-...">)
 const ic = name => `<svg class="ic"><use href="#i-${name}"/></svg>`;
@@ -229,7 +229,7 @@ function addWaypoint(lat, lon, name) {
 map.on('click', e => {
   if (lineDrag.just) return; // to było puszczenie przeciąganej trasy, nie stuknięcie
   if (state.pick) { handlePick(e.latlng); return; } // tryb wskazywania punktów (edytor)
-  // Dotknięcie mapy: w zakładce Plan dodaje punkt; gdy jest trasa — pokazuje kilometr.
+  // Dotknięcie mapy: w zakładce Planer dodaje punkt; gdy jest trasa — pokazuje kilometr.
   const planOpen = $('tab-plan').classList.contains('active');
   if (planOpen && $('tapAdd').checked) { addWaypoint(e.latlng.lat, e.latlng.lng); return; }
   if (state.route) {
@@ -1255,7 +1255,7 @@ function defaultDepart() {
 }
 $('depart').value = defaultDepart();
 
-// Start: dwa pola (zakładka Termin i edytor) pokazują tę samą wartość.
+// Start: dwa pola (zakładka Pogoda i edytor) pokazują tę samą wartość.
 $('depart2').value = $('depart').value;
 function setDepart(v) { $('depart').value = $('depart2').value = v; if (state.weather.length) runWeather().catch(() => { }); renderWhen(); }
 $('depart').onchange = () => setDepart($('depart').value);
@@ -1652,7 +1652,7 @@ Daj 4–12 punktów w kolejności jazdy (pierwszy = start, ostatni = meta; przy 
   }
   setPlanType('route'); state.waypoints = wps; renderWaypoints();
   setMode(json.tryb === 'fast' ? 'fast' : json.tryb === 'scenic' ? 'scenic' : 'very');
-  $('aiOut').textContent = `${json.nazwa}\n\n${json.uwagi || ''}\n\nPunkty wstawione do zakładki Plan — wyznaczam trasę.`;
+  $('aiOut').textContent = `${json.nazwa}\n\n${json.uwagi || ''}\n\nPunkty wstawione do zakładki Planer — wyznaczam trasę.`;
   document.querySelector('#tabs [data-tab=plan]').click();
   $('routeBtn').click();
 });

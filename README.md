@@ -13,9 +13,9 @@ Prywatna aplikacja webowa (PWA) do planowania wyjazdów motocyklem. Działa na i
 
 | Zakładka | Funkcja |
 |---|---|
-| Plan | **Trasa do celu** (szybka; **kręta**: najpierw zakręty, potem widoki; **widokowa**: najpierw widoki, potem zakręty) albo **losowa pętla** o zadanej długości i kierunku. Linię trasy można przytrzymać i przeciągnąć na inną drogę. Sprawdzanie nawierzchni i możliwych zakazów wjazdu |
+| Planer | **Trasa do celu** (szybka; **kręta**: najpierw zakręty, potem widoki; **widokowa**: najpierw widoki, potem zakręty) albo **losowa pętla** o zadanej długości i kierunku. Linię trasy można przytrzymać i przeciągnąć na inną drogę. Sprawdzanie nawierzchni i możliwych zakazów wjazdu |
 | Teren | Ślady TET i RATS zapisane w telefonie, edytor odcinków: dojazd, powrót inną drogą, zjazd na stację, wycinanie, omijanie asfaltem, cofanie |
-| Termin | Pogoda na godzinę przejazdu, podpowiedź najlepszego dnia i godziny wyjazdu, zachód słońca, podział na dni z noclegami |
+| Pogoda | Pogoda na godzinę przejazdu, podpowiedź najlepszego dnia i godziny wyjazdu, zachód słońca, podział na dni z noclegami |
 | Po drodze | Stacje i plan tankowania, ciekawe miejsca z Wikipedii (zdjęcie, opis, zapis do GPX), jedzenie, widoki, atrakcje, odpoczynek, kempingi, serwisy moto |
 | Eksport | Jeden plik GPX do OsmAnd (z punktami: stacje, noclegi, wybrane miejsca), linki do Google Maps |
 | Trasy | Foldery, notatki, „przejechana”, kopia zapasowa do pliku, przesyłanie trasy kodami QR lub linkiem |
